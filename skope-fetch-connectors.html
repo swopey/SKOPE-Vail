@@ -1,0 +1,226 @@
+<!doctype html><html><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>SKOPE &middot; connector fetch</title>
+<style>
+ :root{--ink:#1B1830;--mut:#7E8598;--line:#D9D5E6;--bg:#F6F5FA;--warm:#CE8B71;--blue:#3C68AF;--good:#3F7D5C;--bad:#C8402F}
+ *{box-sizing:border-box}
+ body{margin:0;background:var(--bg);color:var(--ink);
+      font:16px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;padding:18px 16px 60px}
+ .wrap{max-width:720px;margin:0 auto}
+ h1{font-size:22px;margin:0 0 4px}
+ .sub{color:var(--mut);margin:0 0 22px;font-size:14px}
+ .card{background:#fff;border:1px solid var(--line);border-radius:16px;padding:18px;margin:0 0 16px}
+ .h2{font-size:12px;letter-spacing:.09em;color:var(--mut);font-weight:700;margin:0 0 10px}
+ button{appearance:none;border:0;border-radius:13px;padding:17px 20px;font-size:17px;font-weight:700;
+        color:#fff;background:var(--warm);width:100%;margin:6px 0;cursor:pointer}
+ button.b2{background:var(--blue)} button.b3{background:var(--ink)}
+ button:disabled{opacity:.45}
+ .log{font:12px/1.45 ui-monospace,Menlo,monospace;white-space:pre-wrap;background:#F2F0F8;
+      border:1px solid var(--line);border-radius:11px;padding:11px;margin-top:11px;max-height:280px;overflow:auto}
+ .ok{color:var(--good);font-weight:700} .no{color:var(--bad);font-weight:700}
+ .big{font-size:30px;font-weight:800;margin:4px 0}
+ .row{display:flex;gap:12px;flex-wrap:wrap;margin:10px 0}
+ .stat{flex:1;min-width:120px;background:#F2F0F8;border-radius:11px;padding:11px 13px}
+ .stat b{display:block;font-size:22px} .stat span{font-size:11px;color:var(--mut);letter-spacing:.05em}
+ textarea{width:100%;height:120px;border:1px solid var(--line);border-radius:11px;padding:10px;
+          font:11px ui-monospace,Menlo,monospace}
+ label{font-size:13px;color:var(--mut)}
+ input[type=range]{width:100%}
+ .note{font-size:13px;color:var(--mut);margin:9px 0 0}
+</style></head><body><div class="wrap">
+
+<h1>Connector fetch</h1>
+<p class="sub">Same as last time, but it asks for the cat tracks and connectors too. Three buttons, top to bottom.</p>
+
+<div class="card">
+  <div class="h2">STEP ONE &middot; GET THE DATA</div>
+  <button id="go">FETCH VAIL</button>
+  <p class="note">Takes 30 to 90 seconds. If a mirror is busy it tries the next one. Leave this page open.</p>
+  <div id="log1" class="log">ready</div>
+</div>
+
+<div class="card" id="c1b">
+  <div class="h2">STEP ONE-B &middot; ONLY IF ALL FOUR MIRRORS FAIL</div>
+  <p class="note">Open <a id="ovlink" target="_blank" rel="noopener">overpass-turbo</a>, press Run, then Export &rarr; raw OSM data, and paste it here.</p>
+  <textarea id="paste" placeholder="paste the JSON here"></textarea>
+  <button class="b3" id="usePaste">USE WHAT I PASTED</button>
+</div>
+
+<div class="card">
+  <div class="h2">STEP TWO &middot; WELD IT TOGETHER</div>
+  <label>Join ends closer than <b id="tolv">12</b> m</label>
+  <input type="range" id="tol" min="4" max="30" value="12">
+  <button class="b2" id="weld" disabled>WELD</button>
+  <div id="log2" class="log">waiting for step one</div>
+</div>
+
+<div class="card">
+  <div class="h2">STEP THREE &middot; SEND IT BACK</div>
+  <button class="b3" id="dl" disabled>DOWNLOAD THE FILE</button>
+  <p class="note">Then attach that file in the chat.</p>
+</div>
+
+</div><script>
+var BBOX='39.555,-106.46,39.665,-106.255';
+var Q='[out:json][timeout:240];('+
+  'way["piste:type"]('+BBOX+');'+
+  'way["aerialway"]('+BBOX+');'+
+  'way["highway"~"^(track|path|footway|bridleway)$"]('+BBOX+');'+
+  ');out geom;';
+var MIRRORS=['https://overpass-api.de/api/interpreter',
+             'https://overpass.kumi.systems/api/interpreter',
+             'https://overpass.private.coffee/api/interpreter',
+             'https://overpass.osm.jp/api/interpreter'];
+document.getElementById('ovlink').href='https://overpass-turbo.eu/?Q='+encodeURIComponent(Q);
+var L1=document.getElementById('log1'), L2=document.getElementById('log2');
+function say(el,s,cls){ el.innerHTML += '\n'+(cls?'<span class="'+cls+'">'+s+'</span>':s); el.scrollTop=el.scrollHeight; }
+var RAW=null, OUT=null;
+var KX=Math.cos(39.6*Math.PI/180);
+function m(a,b){ return Math.hypot((a[0]-b[0])*KX,a[1]-b[1])*111320; }
+
+function sleep(ms){ return new Promise(function(r){ setTimeout(r,ms); }); }
+
+async function hit(url,method){
+  var opt = method==='POST'
+    ? {method:'POST',body:'data='+encodeURIComponent(Q),
+       headers:{'Content-Type':'application/x-www-form-urlencoded'}}
+    : {method:'GET'};
+  var u = method==='POST' ? url : url+'?data='+encodeURIComponent(Q);
+  var r = await fetch(u,opt);
+  if(!r.ok){ var t=''; try{ t=(await r.text()).slice(0,120); }catch(e){} throw new Error('HTTP '+r.status+(t?' &middot; '+t.replace(/[<>]/g,''):'')); }
+  return await r.json();
+}
+
+document.getElementById('go').onclick=async function(){
+  this.disabled=true; L1.innerHTML='starting';
+  for(var round=0; round<2; round++){
+    for(var i=0;i<MIRRORS.length;i++){
+      for(var mi=0; mi<2; mi++){
+        var method = mi===0?'POST':'GET';
+        var host = MIRRORS[i].split('/')[2];
+        try{
+          say(L1,'trying '+host+' ('+method+')');
+          var j = await hit(MIRRORS[i],method);
+          if(!j.elements || !j.elements.length) throw new Error('came back empty');
+          RAW=j; say(L1,'got '+j.elements.length+' pieces from '+host,'ok');
+          build(); return;
+        }catch(e){ say(L1,'  '+host+' '+method+': '+e.message,'no'); }
+      }
+    }
+    if(round===0){ say(L1,'all four busy, waiting 20s then trying once more'); await sleep(20000); }
+  }
+  say(L1,'All mirrors failed. Use STEP ONE-B below.','no');
+  this.disabled=false;
+};
+
+document.getElementById('usePaste').onclick=function(){
+  try{
+    RAW=JSON.parse(document.getElementById('paste').value);
+    if(!RAW.elements||!RAW.elements.length) throw new Error('no elements in that');
+    say(L1,'using pasted data: '+RAW.elements.length+' pieces','ok'); build();
+  }catch(e){ say(L1,'that paste did not parse: '+e.message,'no'); }
+};
+
+function build(){
+  var ways=RAW.elements.filter(function(e){ return e.type==='way' && e.geometry && e.geometry.length>1; });
+  var feats=ways.map(function(w){
+    var t=w.tags||{};
+    var kind = t.aerialway ? 'lift'
+             : (t['piste:type']==='downhill' ? 'run'
+             : (t['piste:type'] ? 'connector' : 'track'));
+    return {type:'Feature',
+      properties:{osm_id:w.id, name:t.name||null, kind:kind,
+                  piste_type:t['piste:type']||null, aerialway:t.aerialway||null,
+                  highway:t.highway||null, difficulty:t['piste:difficulty']||null,
+                  oneway:t.oneway||null},
+      geometry:{type:'LineString',coordinates:w.geometry.map(function(g){ return [g.lon,g.lat]; })}};
+  });
+  /* THE TOWN IS NOT THE MOUNTAIN. A plain track or path anywhere in the box
+     gets pulled in, including footpaths in Vail Village and forest roads
+     miles away. Keep only the ones that actually touch the ski area, which
+     means running within 200m of a run or a lift. */
+  var core=feats.filter(function(f){ return f.properties.kind==='run'||f.properties.kind==='lift'; });
+  var cell=0.0025, grid={};
+  core.forEach(function(f){ f.geometry.coordinates.forEach(function(c){
+    var k=Math.round(c[0]/cell)+'|'+Math.round(c[1]/cell); (grid[k]=grid[k]||[]).push(c); }); });
+  function nearCore(f){
+    var cs=f.geometry.coordinates;
+    for(var i=0;i<cs.length;i+=2){
+      var gx=Math.round(cs[i][0]/cell), gy=Math.round(cs[i][1]/cell);
+      for(var dx=-1;dx<=1;dx++) for(var dy=-1;dy<=1;dy++){
+        var arr=grid[(gx+dx)+'|'+(gy+dy)]; if(!arr) continue;
+        for(var j=0;j<arr.length;j++) if(m(cs[i],arr[j])<200) return true;
+      }
+    }
+    return false;
+  }
+  var kept=[], dropped=0;
+  feats.forEach(function(f){
+    if(f.properties.kind==='run'||f.properties.kind==='lift'||f.properties.kind==='connector'){ kept.push(f); return; }
+    if(nearCore(f)) kept.push(f); else dropped++;
+  });
+  OUT={type:'FeatureCollection',features:kept};
+  var n=function(k){ return kept.filter(function(f){ return f.properties.kind===k; }).length; };
+  L1.innerHTML += '\n';
+  say(L1,'runs        '+n('run'));
+  say(L1,'lifts       '+n('lift'));
+  say(L1,'connectors  '+n('connector')+'   <-- these are new');
+  say(L1,'cat tracks  '+n('track')+'   <-- these are new');
+  say(L1,'off-mountain paths thrown away: '+dropped);
+  document.getElementById('weld').disabled=false;
+  document.getElementById('dl').disabled=false;
+  L2.innerHTML='ready to weld '+kept.length+' pieces';
+}
+
+document.getElementById('tol').oninput=function(){ document.getElementById('tolv').textContent=this.value; };
+
+document.getElementById('weld').onclick=function(){
+  if(!OUT) return;
+  var TOL=+document.getElementById('tol').value;
+  L2.innerHTML='welding at '+TOL+' m';
+  var pts=[], own=[];
+  OUT.features.forEach(function(f,fi){ f.geometry.coordinates.forEach(function(c,ci){ pts.push(c); own.push(fi); }); });
+  var par=pts.map(function(_,i){ return i; });
+  function find(x){ while(par[x]!==x){ par[x]=par[par[x]]; x=par[x]; } return x; }
+  function uni(a,b){ a=find(a); b=find(b); if(a!==b) par[a]=b; }
+  /* every vertex joined to the next one along its own line */
+  var at=0;
+  OUT.features.forEach(function(f){ var k=f.geometry.coordinates.length;
+    for(var i=1;i<k;i++) uni(at+i-1,at+i); at+=k; });
+  /* then any two vertices from DIFFERENT lines that sit within TOL */
+  var cell=TOL/111320*1.5, g={};
+  pts.forEach(function(c,i){ var k=Math.round(c[0]/cell)+'|'+Math.round(c[1]/cell); (g[k]=g[k]||[]).push(i); });
+  var welds=0;
+  Object.keys(g).forEach(function(key){
+    var p=key.split('|'), gx=+p[0], gy=+p[1], near=[];
+    for(var dx=-1;dx<=1;dx++) for(var dy=-1;dy<=1;dy++){ var a=g[(gx+dx)+'|'+(gy+dy)]; if(a) near=near.concat(a); }
+    g[key].forEach(function(i){ near.forEach(function(j){
+      if(j<=i) return;
+      if(own[i]===own[j]) return;
+      if(m(pts[i],pts[j])<=TOL){ uni(i,j); welds++; }
+    }); });
+  });
+  var comp={}; pts.forEach(function(_,i){ comp[find(i)]=1; });
+  var fc={}; OUT.features.forEach(function(f,fi){ fc[fi]=null; });
+  var at2=0, lineRoot={};
+  OUT.features.forEach(function(f,fi){ lineRoot[fi]=find(at2); at2+=f.geometry.coordinates.length; });
+  var islands={}; Object.keys(lineRoot).forEach(function(k){ islands[lineRoot[k]]=1; });
+  var nIsl=Object.keys(islands).length;
+  var big={}; Object.keys(lineRoot).forEach(function(k){ big[lineRoot[k]]=(big[lineRoot[k]]||0)+1; });
+  var biggest=Math.max.apply(null,Object.keys(big).map(function(k){ return big[k]; }));
+  say(L2,'joins made between separate lines: '+welds);
+  say(L2,'the mountain is now '+nIsl+' connected island(s)', nIsl<=3?'ok':'no');
+  say(L2,'largest island holds '+biggest+' of '+OUT.features.length+' lines ('+
+         Math.round(biggest/OUT.features.length*100)+'%)', biggest/OUT.features.length>0.8?'ok':'no');
+  OUT.weld={tolerance_m:TOL, joins:welds, islands:nIsl, largest:biggest, lines:OUT.features.length};
+  if(biggest/OUT.features.length<0.8) say(L2,'Try nudging the slider up and welding again.');
+};
+
+document.getElementById('dl').onclick=function(){
+  var b=new Blob([JSON.stringify(OUT)],{type:'application/json'});
+  var a=document.createElement('a');
+  a.href=URL.createObjectURL(b);
+  a.download='skope-geometry-connectors.geojson';
+  a.click();
+};
+</script></body></html>
