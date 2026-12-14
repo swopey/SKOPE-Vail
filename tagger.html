@@ -31,8 +31,8 @@
   .opt:active{background:rgba(206,139,113,.18)}
   .opt em{font-style:normal;float:right;font-size:10px;font-weight:700;color:var(--mut);letter-spacing:.08em}
   .acts{display:flex;gap:8px;margin-top:10px;flex-shrink:0}
-  .acts button{flex:1;height:44px;border-radius:100px;border:1px solid var(--edge);background:none;
-                font:800 12px 'Montserrat',sans-serif;letter-spacing:.06em;text-transform:uppercase;color:var(--ink)}
+  .acts button{flex:1;height:44px;padding:0 2px;border-radius:100px;border:1px solid var(--edge);background:none;
+                font:800 11px 'Montserrat',sans-serif;letter-spacing:.04em;text-transform:uppercase;color:var(--ink)}
   .acts button.go{background:var(--ink);color:#fff;border-color:var(--ink)}
   .acts button.warn{color:#B4553F}
   .msg{position:absolute;left:14px;right:14px;top:72px;z-index:7;background:rgba(46,42,68,.93);color:#fff;
@@ -49,6 +49,7 @@
   <input id="q" placeholder="Search your runs" autocomplete="off" autocorrect="off" spellcheck="false"/>
   <div class="list" id="list"></div>
   <div class="acts">
+    <button id="paint">Paint</button>
     <button id="skip">Skip</button>
     <button id="drop" class="warn">Not a run</button>
     <button id="save" class="go">Download</button>
@@ -67,7 +68,8 @@
   function say(t){ var m=document.getElementById('msg');
     if(!t){ m.style.display='none'; return; } m.style.display='block'; m.textContent=t; }
 
-  var gj=null, queue=[], at=0, map=null, NAMES=[], ROADS=[];
+  var gj=null, queue=[], at=0, map=null, NAMES=[], ROADS=[], UID=0, splitting=false;
+  var painting=false, lo=-1, hi=-1;
   var edits={};
   try{ edits=JSON.parse(localStorage.getItem(SAVE)||'{}'); }catch(e){ edits={}; }
 
@@ -101,10 +103,10 @@
       fetch('vail-lines.geojson').then(function(r){ return r.json(); }).then(function(j){
         gj=j;
         /* a stable handle per piece, so the lit filter can name one exactly */
-        gj.features.forEach(function(f,i){ f.properties.fid=i; });
+        gj.features.forEach(function(f){ f.properties.fid=++UID; });
         map.addSource('v',{type:'geojson',data:gj});
         map.addLayer({id:'runs',type:'line',source:'v',
-          filter:['==',['get','k'],'run'],
+          filter:['all',['==',['get','k'],'run'],['!',['has','__drop']]],
           layout:{'line-cap':'round','line-join':'round'},
           paint:{'line-color':['match',['get','d'],'green','#3F9E62','blue','#3C7CD6',
                    'black','#343047','dblack','#343047','#9A96A8'],
@@ -124,6 +126,13 @@
         map.addLayer({id:'lit',type:'line',source:'v',filter:['==',['get','fid'],-1],
           layout:{'line-cap':'round','line-join':'round'},
           paint:{'line-color':'#7A5CF0','line-width':6}});
+        map.addSource('paint',{type:'geojson',data:{type:'FeatureCollection',features:[]}});
+        map.addLayer({id:'paint',type:'line',source:'paint',
+          layout:{'line-cap':'round','line-join':'round'},
+          paint:{'line-color':'#F0B429','line-width':9,'line-opacity':0.95}});
+        map.on('mousedown',brush); map.on('mousemove',brush);
+        map.on('touchstart',brush); map.on('touchmove',brush);
+        map.on('click',doSplit);
         makeQueue(); show();
       }).catch(function(){ say('Could not load vail-lines.geojson.'); });
     });
@@ -138,26 +147,36 @@
     var his={}; NAMES.forEach(function(n){ his[flat(n)]=1; });
     var road={}; ROADS.forEach(function(n){ road[flat(n)]=1; });
     var a=[],b=[],c=[];
-    gj.features.forEach(function(f,i){
+    gj.features.forEach(function(f){
       var p=f.properties; if(p.k!=='run') return;
       var n=p.n||'';
-      if(!n) a.push(i);
-      else if(!his[flat(n)]) b.push(i);
-      else if(road[flat(n)]) c.push(i);
+      if(!n) a.push(p.fid);
+      else if(!his[flat(n)]) b.push(p.fid);
+      else if(road[flat(n)]) c.push(p.fid);
     });
     queue=a.concat(b,c);
   }
   function flat(x){ return String(x||'').toLowerCase().replace(/[^a-z0-9]/g,''); }
 
+  function byFid(fid){
+    for(var k=0;k<gj.features.length;k++){ if(gj.features[k].properties.fid===fid) return gj.features[k]; }
+    return null;
+  }
+
   function show(){
+    splitting=false; lo=-1; hi=-1;
+    try{ drawPaint(); }catch(e){}
+    endPaint();
     if(at>=queue.length){
       document.getElementById('curname').textContent='All done';
       document.getElementById('curmeta').textContent='';
       document.getElementById('count').textContent=queue.length+' of '+queue.length;
       return;
     }
-    var i=queue[at], f=gj.features[i], p=f.properties;
-    document.getElementById('curname').textContent=edits[i]!==undefined ? (edits[i]||'(no name)') : (p.n||'(no name)');
+    var i=queue[at], f=byFid(i);
+    if(!f){ at++; return show(); }
+    var p=f.properties;
+    document.getElementById('curname').textContent=p.n||'(no name)';
     document.getElementById('curmeta').textContent=(p.d||'')+' · '+f.geometry.coordinates.length+' pts';
     document.getElementById('count').textContent=(at+1)+' of '+queue.length;
     try{
@@ -188,13 +207,64 @@
   }
 
   function setName(n){
-    var i=queue[at];
-    edits[i]=n;
-    gj.features[i].properties.n=n;
-    if(n==='') delete gj.features[i].properties.n;
-    try{ localStorage.setItem(SAVE,JSON.stringify(edits)); }catch(e){}
+    var f=byFid(queue[at]); if(!f){ at++; return show(); }
+    if(lo>=0&&hi>lo&&n!==null&&n!==''){ return namePainted(f,n); }
+    if(n===null){ f.properties.__drop=1; delete f.properties.n; }
+    else if(n===''){ delete f.properties.n; }
+    else { f.properties.n=n; delete f.properties.__drop; }
+    refresh(); at++; show();
+  }
+
+  /* name only the stretch he painted, and hand the rest back to the queue */
+  function namePainted(f,n){
+    var cs=f.geometry.coordinates;
+    var a=cs.slice(0,lo+1), mid=cs.slice(lo,hi+1), b=cs.slice(hi);
+    var pos=gj.features.indexOf(f), add=[];
+    f.geometry.coordinates=mid; f.properties.n=n; delete f.properties.__drop;
+    function piece(co){
+      var nf={type:'Feature',properties:{k:'run',d:f.properties.d,fid:++UID},
+              geometry:{type:'LineString',coordinates:co}};
+      return nf;
+    }
+    if(b.length>1){ var nb=piece(b); gj.features.splice(pos+1,0,nb); add.push(nb.properties.fid); }
+    if(a.length>1){ var na=piece(a); gj.features.splice(pos,0,na); add.push(na.properties.fid); }
+    add.forEach(function(fid,k){ queue.splice(at+1+k,0,fid); });
+    lo=-1; hi=-1; drawPaint(); endPaint();
+    refresh(); at++; show();
+  }
+
+  function refresh(){
     try{ map.getSource('v').setData(gj); }catch(e){}
-    at++; show();
+    try{ localStorage.setItem(SAVE,JSON.stringify(
+      gj.features.filter(function(f){return f.properties.k==='run';})
+                 .map(function(f){return [f.properties.fid,f.properties.n||'',f.properties.__drop?1:0];})
+    )); }catch(e){}
+  }
+
+  /* A PIECE THAT IS TWO RUNS. OpenStreetMap runs one line through what he
+     knows as two different cat tracks, so the piece has to be cut before it
+     can be named. Tap the spot where it changes; both halves then come up
+     one after the other to be named. */
+  function doSplit(e){
+    if(!splitting) return;
+    var f=byFid(queue[at]); if(!f) return;
+    var cs=f.geometry.coordinates, best=-1, bd=1e9;
+    for(var k=0;k<cs.length;k++){
+      var pt=map.project(cs[k]);
+      var dd=(pt.x-e.point.x)*(pt.x-e.point.x)+(pt.y-e.point.y)*(pt.y-e.point.y);
+      if(dd<bd){ bd=dd; best=k; }
+    }
+    if(best<1||best>cs.length-2){ say('Tap further along the purple line.'); return; }
+    var head=cs.slice(0,best+1), tail=cs.slice(best);
+    f.geometry.coordinates=head;
+    var nf={type:'Feature',properties:{k:'run',d:f.properties.d,fid:++UID},geometry:{type:'LineString',coordinates:tail}};
+    if(f.properties.n) nf.properties.n=f.properties.n;
+    var pos=gj.features.indexOf(f);
+    gj.features.splice(pos+1,0,nf);
+    queue.splice(at+1,0,nf.properties.fid);
+    splitting=false; say('Cut. Name the first half, then the second.');
+    setTimeout(function(){ say(''); },2600);
+    refresh(); show();
   }
 
   document.getElementById('list').addEventListener('click',function(e){
@@ -203,10 +273,58 @@
   });
   document.getElementById('q').addEventListener('input',function(){ paint(this.value); });
   document.getElementById('skip').addEventListener('click',function(){ at++; show(); });
-  document.getElementById('drop').addEventListener('click',function(){ setName(''); });
+  document.getElementById('drop').addEventListener('click',function(){ setName(null); });
+  /* PAINT. He wanted to colour along the piece and say "that part is Skid
+     Road (top)". Drag a finger down the purple line and the stretch you
+     cover goes bright; then tap the name and only that stretch takes it.
+     The rest of the piece comes back round to be named on its own. */
+  document.getElementById('paint').addEventListener('click',function(){
+    if(painting){ endPaint(); return; }
+    painting=true; lo=-1; hi=-1;
+    try{ map.dragPan.disable(); map.touchZoomRotate.disable(); }catch(e){}
+    this.textContent='Done';
+    say('Drag your finger along the part you are naming.');
+  });
+
+  function endPaint(){
+    painting=false;
+    try{ map.dragPan.enable(); map.touchZoomRotate.enable(); }catch(e){}
+    var b=document.getElementById('paint'); if(b) b.textContent='Paint';
+    say('');
+  }
+
+  function nearestVertex(pt){
+    var f=byFid(queue[at]); if(!f) return -1;
+    var cs=f.geometry.coordinates, best=-1, bd=2500;   /* 50px */
+    for(var k=0;k<cs.length;k++){
+      var p=map.project(cs[k]);
+      var dd=(p.x-pt.x)*(p.x-pt.x)+(p.y-pt.y)*(p.y-pt.y);
+      if(dd<bd){ bd=dd; best=k; }
+    }
+    return best;
+  }
+
+  function brush(e){
+    if(!painting) return;
+    var k=nearestVertex(e.point);
+    if(k<0) return;
+    if(lo<0||k<lo) lo=k;
+    if(hi<0||k>hi) hi=k;
+    drawPaint();
+  }
+
+  function drawPaint(){
+    var f=byFid(queue[at]); if(!f) return;
+    var cs=f.geometry.coordinates;
+    var seg=(lo>=0&&hi>lo) ? cs.slice(lo,hi+1) : [];
+    var data={type:'FeatureCollection',features: seg.length>1 ?
+      [{type:'Feature',properties:{},geometry:{type:'LineString',coordinates:seg}}] : []};
+    try{ map.getSource('paint').setData(data); }catch(e){}
+  }
   document.getElementById('save').addEventListener('click',function(){
-    var out={type:'FeatureCollection',features:gj.features.map(function(f){
-      var p={}; Object.keys(f.properties).forEach(function(k){ if(k!=='fid') p[k]=f.properties[k]; });
+    var out={type:'FeatureCollection',features:gj.features.filter(function(f){
+      return !f.properties.__drop; }).map(function(f){
+      var p={}; Object.keys(f.properties).forEach(function(k){ if(k!=='fid'&&k!=='__drop') p[k]=f.properties[k]; });
       return {type:'Feature',properties:p,geometry:f.geometry}; })};
     var blob=new Blob([JSON.stringify(out)],{type:'application/geo+json'});
     var a=document.createElement('a');
