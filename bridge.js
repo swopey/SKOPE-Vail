@@ -1,0 +1,320 @@
+/*
+  THE BRIDGE. His built screen on the outside, the real planner underneath.
+
+  Nothing here redesigns anything. It fills the markup that is already in
+  skope-three-tabs: the slate clears, the thread opens, #dayans gets the
+  sentence, #daycard gets the title, the summary and the four stats, and
+  #dayladder gets the ladder of .lap blocks with .plate lift rows and .step
+  run rows, in his classes, with his trail symbols.
+
+  THE DIRECTIONS ARE HIS, NOT INVENTED. "Off the lift, veer left onto
+  Northwoods" comes out of the 834 turn labels he spent the autumn writing:
+  L<liftnum>|<run> coming off a chair, R<run>|<run> between two runs. Where a
+  pair has no label the line falls back to "Continue onto", which is honest
+  rather than guessing a direction nobody recorded.
+*/
+(function () {
+  'use strict';
+  var C, P, PR, READY = false, LAST = null;
+
+  var SYM = {e: '●', m: '■', b: '◆', x: '◆◆'};
+  var CLS = {easiest: 'e', more: 'm', park: 'm', most: 'b', extreme: 'x',
+             road_green: 'e', road_blue: 'm', road_black: 'b'};
+  var ROADS = {road_green: 1, road_blue: 1, road_black: 1};
+
+  // His own wordset. Coming off a lift you are standing still, so it is veer;
+  // between two runs under way it is merge.
+  var WORD = {
+    left: 'turn left onto', right: 'turn right onto',
+    merge_left: 'merge left onto', merge_right: 'merge right onto',
+    veer_left: 'veer left onto', veer_right: 'veer right onto',
+    uturn_left: 'u-turn left onto', uturn_right: 'u-turn right onto',
+    straight: 'continue onto'
+  };
+
+  var ARROW = {
+    straight: "<path d='M14 20.2V9.8'/><polygon points='14,3.8 10.3,9.9 17.7,9.9' fill='currentColor' stroke='none'/>",
+    left: "<path d='M14 20.2v-8.6q0-2.2-2.47-4.67'/><polygon points='7.78,3.18 9.33,9.97 14.57,4.73' fill='currentColor' stroke='none'/>",
+    right: "<path d='M10 20.2v-8.6q0-2.2 2.47-4.67'/><polygon points='16.22,3.18 9.43,4.73 14.67,9.97' fill='currentColor' stroke='none'/>"
+  };
+  function arrowFor(label) {
+    if (!label) return ARROW.straight;
+    if (label.indexOf('left') >= 0) return ARROW.left;
+    if (label.indexOf('right') >= 0) return ARROW.right;
+    return ARROW.straight;
+  }
+
+  function esc(s) {
+    return String(s).replace(/[&<>]/g, function (c) {
+      return {'&': '&amp;', '<': '&lt;', '>': '&gt;'}[c];
+    });
+  }
+
+  function turnOffLift(num, run) {
+    var D = C.data(), ks = C.keysFor(run);
+    for (var i = 0; i < ks.length; i++) {
+      var v = D.turns['L' + num + '|' + ks[i]];
+      if (v) return v;
+    }
+    return null;
+  }
+  function turnRunToRun(a, b) {
+    var D = C.data(), ka = C.keysFor(a), kb = C.keysFor(b);
+    for (var i = 0; i < ka.length; i++)
+      for (var j = 0; j < kb.length; j++) {
+        var v = D.turns['R' + ka[i] + '|' + kb[j]];
+        if (v) return v;
+      }
+    return null;
+  }
+
+  function stepHTML(run, label, lead) {
+    var d = C.diffOf(run), cls = CLS[d] || 'm';
+    var rd = ROADS[d] ? ' rd' : '';
+    var words = lead || (label ? WORD[label] : null) || 'continue onto';
+    // "Off the lift" only in front of the first run after a chair, which is how
+    // his own rows read.
+    return '<div class="step ' + cls + rd + '">' +
+      "<i class='ta'><svg viewBox='0 0 24 24' fill='none' stroke='currentColor' stroke-width='2.7' stroke-linecap='round' stroke-linejoin='round'>" +
+      arrowFor(label) + '</svg></i>' + esc(words) +
+      '<span class="sy">' + SYM[cls] + '</span><b>' + esc(C.display(run)) + '</b></div>';
+  }
+
+  // Build the ladder: one .lap per lift, its runs underneath, and the lunch
+  // band as its own block the way he has it.
+  function ladder(plan) {
+    var M = plan.M, out = [], lastLiftNum = null, first = true;
+    var start = plan.rows.length ? null : null;
+    out.push('<div class="lap start"><div class="step base">' +
+      "<i class='ta'><svg viewBox='0 0 24 24' fill='none' stroke='currentColor' stroke-width='2.6'><circle cx='12' cy='12' r='7.4'/><circle cx='12' cy='12' r='2.9' fill='currentColor' stroke='none'/></svg></i>" +
+      '<b>' + esc(startName(plan)) + '</b></div></div>');
+    plan.rows.forEach(function (r) {
+      if (r.kind === 'lift') {
+        lastLiftNum = (M.pod(r.pid).num || '').toString();
+        out.push('<div class="lap"><div class="plate">' +
+          esc(M.liftName(r.pid).toUpperCase() + ' ' + M.num(r.pid)) +
+          ' <span>' + C.hhmm(r.at) + '</span></div>');
+        out.push('</div>');
+      } else if (r.kind === 'ski') {
+        var rows = [];
+        r.runs.forEach(function (run, i) {
+          var label, lead = null;
+          if (i === 0) {
+            label = lastLiftNum ? turnOffLift(lastLiftNum, run) : null;
+            lead = 'Off the lift, ' + ((label && WORD[label]) || 'continue onto');
+          } else {
+            label = turnRunToRun(r.runs[i - 1], run);
+          }
+          rows.push(stepHTML(run, label, lead));
+        });
+        // hang the runs off the lift row above, which is how he reads it: the
+        // path belongs to the lift it delivers you to
+        var prev = out.length - 1;
+        out[prev] = rows.join('') + out[prev];
+      } else if (r.kind === 'lunch') {
+        out.push('<div class="lap"><div class="plate lunch">' +
+          esc(r.venue.toUpperCase()) + ' <span>' + C.hhmm(r.at) + '</span></div></div>');
+      }
+    });
+    return out.join('');
+  }
+
+  function startName(plan) {
+    var req = LAST && LAST.req;
+    return (req && req.start) || 'Vail Village';
+  }
+
+  function title(req, plan) {
+    var a = req.areas || [];
+    if (a.indexOf('Blue Sky Basin') >= 0) return 'Every Bowl, One Day';
+    if (a.indexOf('Sun Up & Sun Down') >= 0) return 'Over The Back';
+    if (req.band <= 1) return 'First Turns';
+    if (req.band === 2) return 'Chase The Corduroy';
+    if (a.indexOf('Game Creek Bowl') >= 0) return 'Front To Back';
+    return 'Your Day At Vail';
+  }
+
+  function sentence(plan, req) {
+    var M = plan.M, lifts = plan.rows.filter(function (r) { return r.kind === 'lift'; });
+    var bits = [lifts.length + ' lift rides'];
+    bits.push(Math.round(plan.rise).toLocaleString() + ' vertical feet');
+    if (plan.lunchAt) bits.push('lunch at ' + C.hhmm(plan.lunchAt));
+    return bits.join(', ') + ', and you are back at ' + startName(plan) +
+           ' at ' + C.hhmm(plan.finish) + '.';
+  }
+
+  function areasIn(plan) {
+    var n = 0;
+    plan.rows.forEach(function (r) { if (r.kind === 'area') n++; });
+    return n;
+  }
+
+  function fill(plan, req, audit) {
+    var M = plan.M;
+    var lifts = plan.rows.filter(function (r) { return r.kind === 'lift'; }).length;
+    var ans = document.getElementById('dayans');
+    if (ans) ans.textContent = sentence(plan, req);
+    var card = document.getElementById('daycard');
+    if (card) {
+      var h = card.querySelector('.skht h2');
+      if (h) h.textContent = title(req, plan);
+      var sum = card.querySelector('.sum b');
+      if (sum) sum.textContent = sentence(plan, req);
+      var rest = card.querySelector('.sum');
+      if (rest) {
+        var tail = rest.childNodes[rest.childNodes.length - 1];
+        var extra = areasIn(plan) + ' areas, cleared one at a time rather than criss-crossed.';
+        if (audit.note.length) extra += ' ' + audit.note.join(' ');
+        if (audit.bad.length) extra += ' Check: ' + audit.bad.join('; ');
+        if (tail && tail.nodeType === 3) tail.textContent = ' ' + extra;
+      }
+      var g = card.querySelectorAll('.g4 div');
+      if (g.length >= 4) {
+        g[0].querySelector('b').textContent = Math.round(plan.rise).toLocaleString();
+        g[1].querySelector('b').textContent = lifts;
+        g[2].querySelector('b').textContent = C.hhmm(plan.finish);
+        g[3].querySelector('b').textContent = areasIn(plan);
+        g[3].querySelector('span').textContent = 'AREAS';
+      }
+    }
+    var lad = document.getElementById('dayladder');
+    if (lad) {
+      var maprow = lad.querySelector('.maprow');
+      lad.innerHTML = (maprow ? maprow.outerHTML : '') + ladder(plan);
+    }
+  }
+
+  // ── take over the composer ────────────────────────────────────────────
+  // His field was a demo that typed one canned sentence. Same field, same look,
+  // now a real one you can type anything into.
+  function wire() {
+    var f = document.getElementById('fld');
+    if (!f) return;
+    f.setAttribute('contenteditable', 'true');
+    f.removeAttribute('onclick');
+    f.addEventListener('keydown', function (e) {
+      if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); go(); }
+    });
+    var snd = document.querySelector('.comp .snd');
+    if (snd) { snd.removeAttribute('onclick'); snd.addEventListener('click', go); }
+    document.querySelectorAll('.mapb, .maprow button').forEach(function (b) {
+      b.addEventListener('click', function () {
+        if (window.SKOPE_MAP) window.SKOPE_MAP.open(LAST && LAST.plan);
+      });
+    });
+  }
+
+  function go() {
+    var f = document.getElementById('fld');
+    var text = (f.textContent || '').trim();
+    if (!text || !READY) return;
+    f.textContent = '';
+    f.className = '';
+
+    var slate = document.getElementById('slate');
+    if (slate) slate.style.display = 'none';
+    var thread = document.getElementById('daythread');
+    if (thread) thread.classList.add('on');
+    var bub = thread && thread.querySelector('.bub');
+    if (bub) bub.textContent = text;
+
+    ['dayans', 'daycard', 'dayacts'].forEach(function (id) {
+      var e = document.getElementById(id);
+      if (e) e.style.display = 'none';
+    });
+    var wait = document.createElement('div');
+    wait.className = 'ans wait'; wait.id = 'daywait';
+    wait.innerHTML = '<i>&bull;</i><i>&bull;</i><i>&bull;</i>';
+    var ans = document.getElementById('dayans');
+    if (ans) ans.insertAdjacentElement('beforebegin', wait);
+
+    setTimeout(function () { build(text); }, 40);
+  }
+
+  function reveal(id) {
+    var e = document.getElementById(id);
+    if (!e) return;
+    // REMOVE the inline display rather than setting one. Forcing block flattened
+    // the START SKOPE / SAVE FOR LATER row, which is a flex row in his CSS, and
+    // the elements only need their inline display:none taken off to lay out the
+    // way he built them.
+    e.style.removeProperty('display');
+    // AND DO NOT TOUCH THE CARD'S ANIMATION. The living wash on SKOPE SPECIAL
+    // is a CSS animation on that element, so putting a rise on it replaced the
+    // wash and the header came out flat grey instead of alpenglow. The rise
+    // belongs to the plain answer line only.
+    if (id === 'dayans') e.style.animation = 'rise .34s cubic-bezier(.3,.9,.3,1) both';
+  }
+
+  function build(text) {
+    var req, plan, err = null;
+    try {
+      var parsed = PR.parse(text, {season: 'early'});
+      req = {start: parsed.start || 'Vail Village',
+             finish: parsed.finish || parsed.start || 'Vail Village',
+             startTime: parsed.startTime || '09:00',
+             finishBy: parsed.finishBy || '15:30',
+             band: parsed.band || 4, areas: parsed.areas,
+             powder: parsed.powder, season: 'early', lunch: parsed.lunch,
+             beam: parsed.areas && parsed.areas.length > 5 ? 40 : 24};
+      plan = P.build(req);
+      LAST = {req: req, parsed: parsed, plan: plan};
+    } catch (e) { err = e.message; }
+
+    var w = document.getElementById('daywait');
+    if (w) w.remove();
+    var ans = document.getElementById('dayans');
+    if (err) {
+      if (ans) { ans.textContent = 'That broke the planner: ' + err; reveal('dayans'); }
+      return;
+    }
+    if (!plan) {
+      if (ans) {
+        ans.textContent = 'No legal day fits that. It is usually the clock: ' +
+          'the lifts that close earliest are the ones that make a day impossible.';
+        reveal('dayans');
+      }
+      return;
+    }
+    try {
+      fill(plan, req, P.audit(plan, req));
+    } catch (e) {
+      // Filling his card touches a lot of his markup. If any one selector moves
+      // in a later version, say so out loud instead of leaving a blank screen.
+      document.body.setAttribute('data-skope-err', (e && e.message) || 'fill failed');
+    }
+    // REVEAL ALL THREE AT ONCE, and set display outright rather than clearing
+    // it. The staggered rise is his demo's flourish, and it was costing the
+    // card: a timed reveal that lands while the page is still busy with the
+    // search can be missed entirely, and an empty gap where the plan should be
+    // is a much worse trade than losing a 400ms fade.
+    reveal('dayans'); reveal('daycard'); reveal('dayacts');
+  }
+
+  // DEEP LINK TO A TAB. The review board shows three screens at once, each one
+  // the real app opened on a different tab, so it needs a way to say which.
+  function openTab() {
+    var h = (location.hash || '').replace('#', '');
+    var map = {skope: 'tab-skope', planner: 'tab-skope', mountain: 'tab-mtn',
+               mtn: 'tab-mtn', stats: 'tab-stats', statistics: 'tab-stats',
+               home: 'tab-home'};
+    var id = map[h];
+    if (!id) return;
+    var b = document.getElementById(id);
+    if (b) setTimeout(function () { b.click(); }, 60);
+  }
+
+  function start() {
+    openTab();
+    window.addEventListener('hashchange', openTab);
+    C = window.SKOPE_PLANNER_CORE; P = window.SKOPE_PLANNER; PR = window.SKOPE_PARSE;
+    fetch('skope-plan-data.json').then(function (r) { return r.json(); })
+      .then(function (d) { C.load(d); READY = true; wire(); })
+      .catch(function () {
+        var f = document.getElementById('fld');
+        if (f) f.textContent = 'Mountain data did not load';
+      });
+  }
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', start);
+  else start();
+}());

@@ -1,0 +1,429 @@
+/*
+  SKOPE PLANNER — the day builder, in the browser.
+
+  A faithful port of the Python in /home/claude/planner. Same rules, same ids,
+  same numbers, so a day built here and a day built there agree. That is the
+  point of it: OPEN-04 in his rule book is one planner running the app and the
+  mocks, instead of a planner that only exists inside a chat session and dies
+  with it.
+
+  WHAT IS DELIBERATELY NOT HERE: canonicalisation. GRAPH-01, the fold that puts
+  Mid-Vail, the top of #6 and five lift clusters onto single names, stays in
+  Python and ships baked into the data as atomic legs. It is the piece that has
+  broken most often and most quietly, and two copies of it would be two things
+  to keep in step.
+
+  No model, no key, no network. Rules and arithmetic.
+*/
+(function (root) {
+  'use strict';
+
+  var D = null;                       // the baked bundle
+  var BAND = {easiest: 1, more: 2, most: 3, extreme: 4, park: 2,
+              road_green: 1, road_blue: 2, road_black: 3};
+  var ROAD = {road_green: 1, road_blue: 1, road_black: 1};
+  var GONDOLA = {p1: 1, p19: 1};
+
+  function load(data) { D = data; return API; }
+
+  // ------------------------------------------------------------- the clock
+  function mins(s) { var p = String(s).split(':'); return +p[0] * 60 + +p[1]; }
+
+  function hhmm(m, caps) {
+    m = Math.round(m);
+    var h = Math.floor(m / 60), mi = m % 60;
+    var ap = h < 12 ? 'am' : 'pm';
+    h = (h % 12) || 12;
+    var s = h + ':' + (mi < 10 ? '0' : '') + mi + ap;
+    return caps ? s.toUpperCase() : s;          // 8:30am in a sentence, 8:30AM in caps
+  }
+
+  function daypart(t) {
+    var cuts = [570, 690, 780, 870];
+    for (var i = 0; i < cuts.length; i++) if (t < cuts[i]) return i;
+    return 4;
+  }
+
+  // ------------------------------------------------------- names and aliases
+  function keysFor(run) {
+    var disp = D.alias[run] || run;
+    return D.lookup[disp] || [run];
+  }
+
+  function first(dict, run, dflt) {
+    var ks = keysFor(run);
+    for (var i = 0; i < ks.length; i++) if (ks[i] in dict) return dict[ks[i]];
+    return (run in dict) ? dict[run] : dflt;
+  }
+
+  function place(name) {
+    if (!name) return null;
+    var k = String(name).trim().toLowerCase();
+    if (D.places[k]) return D.places[k];
+    for (var p in D.places) if (D.places[p] === name) return name;
+    if (/^(p\d|cluster:|junction:)/.test(name)) return name;
+    throw new Error('no such place: ' + name);
+  }
+
+  // Runs show under the name he wants to read. Swingsville Ridge is what Vail
+  // calls it and what he wants shown, while his labels, tags and areas all key
+  // it as Swingsville (upper). Rename what he reads, leave what he built.
+  function display(run) { return D.alias[run] || run; }
+
+  function diffOf(run) { return first(D.runs, run, null); }
+
+  function tierOfRuns(runs) {
+    var t = 1;
+    for (var i = 0; i < runs.length; i++) {
+      var b = BAND[diffOf(runs[i])] || 1;
+      if (b > t) t = b;
+    }
+    return t;
+  }
+
+  function ceilingOk(runs, band) {
+    for (var i = 0; i < runs.length; i++) {
+      var d = diffOf(runs[i]);
+      if (d && (BAND[d] || 9) > band) return false;
+    }
+    return true;
+  }
+
+  function tagTier(run) {
+    var v = first(D.tags, run, null);
+    if (!v) return 'unmarked';
+    if (v.must && v.adv) return 'signature';
+    if (v.must) return 'staple';
+    if (v.adv) return 'niche';
+    return 'unmarked';
+  }
+
+  function stayedOn(a, b) {
+    var ka = keysFor(a), kb = keysFor(b);
+    for (var i = 0; i < ka.length; i++)
+      for (var j = 0; j < kb.length; j++)
+        if (D.straightSet['R' + ka[i] + '|' + kb[j]]) return true;
+    return false;
+  }
+
+  // ---------------------------------------------------------- the mountain
+  function Mountain(opt) {
+    opt = opt || {};
+    this.band = opt.band || 4;
+    this.powder = !!opt.powder;
+    this.season = opt.season || 'late';
+    this.openMtn = mins(D.ops.open[this.season].mountain);
+    this.openBS = mins(D.ops.open[this.season].blue_sky);
+    this.closedLifts = {};
+    (opt.closedLifts || []).forEach(function (p) { this.closedLifts[p] = 1; }, this);
+    this.closedRuns = {};
+    (opt.closedRuns || []).forEach(function (r) {
+      keysFor(r).concat([r]).forEach(function (k) { this.closedRuns[k] = 1; }, this);
+    }, this);
+    this.openOnly = null;
+    if (opt.openOnly) {
+      this.openOnly = {};
+      opt.openOnly.forEach(function (r) {
+        keysFor(r).concat([r]).forEach(function (k) { this.openOnly[k] = 1; }, this);
+      }, this);
+    }
+    this.cache = {};
+    this.build();
+  }
+
+  Mountain.prototype.build = function () {
+    // WHAT IS ACTUALLY SPINNING. A closure is a hard filter at the same rank as
+    // a closing time: the leg is removed, not penalised, so the walker cannot
+    // find it at any price. On 13 December none of the Back Bowls and none of
+    // Blue Sky is open, and a plan that ignores that is fiction.
+    var self = this, ski = {};
+    D.legs.forEach(function (L) {
+      var shut = false;
+      for (var i = 0; i < L.r.length && !shut; i++) {
+        var ks = keysFor(L.r[i]).concat([L.r[i]]);
+        var isShut = ks.some(function (k) { return self.closedRuns[k]; });
+        var notOpen = self.openOnly && !ks.some(function (k) { return self.openOnly[k]; });
+        if (isShut || notOpen) shut = true;
+      }
+      if (shut) return;
+      (ski[L.f] = ski[L.f] || []).push({from: L.f, to: L.t, minutes: L.m, runs: L.r});
+    });
+    this.ski = ski;
+    this.board = {};
+    for (var n in D.board) {
+      var keep = D.board[n].filter(function (p) {
+        return !self.closedLifts[p] && (D.pods[p]);
+      });
+      if (keep.length) this.board[n] = keep;
+    }
+    this.boardOf = {};
+    for (var nd in this.board)
+      this.board[nd].forEach(function (p) { if (!(p in self.boardOf)) self.boardOf[p] = nd; });
+  };
+
+  Mountain.prototype.pod = function (p) { return D.pods[p] || {}; };
+  Mountain.prototype.liftName = function (p) { return this.pod(p).name || p; };
+  Mountain.prototype.num = function (p) { return '#' + (this.pod(p).num || p); };
+  Mountain.prototype.rise = function (p) { return this.pod(p).rise || 0; };
+  Mountain.prototype.rideMin = function (p) { return this.pod(p).ride || 5; };
+  Mountain.prototype.topOf = function (p) { return D.tops[p]; };
+  Mountain.prototype.opens = function (p) {
+    return D.ops.blue_sky_lock.indexOf(p) >= 0 ? this.openBS : this.openMtn;
+  };
+  Mountain.prototype.closes = function (p) {
+    var tbl = D.ops.close[this.season];
+    return mins(tbl[p] || (this.season === 'late' ? '16:00' : '15:30'));
+  };
+  Mountain.prototype.queue = function (p, t) {
+    var r = D.ops.queue_min[p];
+    if (!r) return 0;
+    var pair = r[daypart(t)], q = (pair[0] + pair[1]) / 2;
+    if (this.powder && D.ops.powder_spike.indexOf(p) >= 0) q = Math.round(q * 1.8 + 3);
+    return q;
+  };
+  // HOW FAST THEY TURN A LAP AROUND. His diagnosis of why an intermediate day
+  // came out with an expert's vertical: three things separate the bands and
+  // only two were modelled. Skill level is the band filter, pace down the run
+  // is TIME-08, and the third is the LAP itself being longer, because they
+  // stop, chat with people, take it in.
+  Mountain.prototype.dwell = function () {
+    return (D.ops.band_dwell || {})[String(this.band)] || 0;
+  };
+  Mountain.prototype.stopScale = function () {
+    return (D.ops.band_stop || {})[String(this.band)] || 1;
+  };
+  Mountain.prototype.ride = function (p, t) {
+    var q = this.queue(p, t), B = D.ops.buffer;
+    return {pid: p, board: t, queue: q, rise: this.rise(p),
+            top: t + q + B.load + this.rideMin(p) + B.unload + this.dwell()};
+  };
+
+  // TIME-08 with the TIME-09 taper. Band is the skier, tier is the leg's own
+  // hardest terrain, and the full multiplier only gets the first couple of base
+  // minutes because a long cat track is already slow for everybody.
+  Mountain.prototype.pace = function (runs, base) {
+    var row = D.ops.pace[String(this.band)], t = tierOfRuns(runs);
+    while (!(String(t) in row) && t > 1) t--;
+    var m = row[String(t)] || 1.0, T = D.ops.pace_taper;
+    var head = Math.min(base, T.full_for_base_min);
+    var tail = Math.max(0, base - T.full_for_base_min);
+    return {minutes: head * m + tail * (1 + (m - 1) * T.excess_factor), mult: m, tier: t};
+  };
+
+  // ------------------------------------------------------------- the walker
+  // THE ABILITY FILTER BELONGS INSIDE THE SEARCH, NOT AFTER IT, and THE LEG CAP
+  // IS NOT A CONSTANT. Returning the forty cheapest routes and then rejecting
+  // the ones above the skier's band gives a beginner forty expert routes and
+  // nothing else, and a cap of six legs cuts every beginner line anyway, since
+  // their way down is many short green pieces. Together those two said there
+  // was no way down from Eagle's Nest when Coyote Crossing and Practice
+  // Parkway plainly get you there.
+  Mountain.prototype.legCap = function () { return 6 + 2 * (4 - this.band); };
+  Mountain.prototype.canSki = function (runs) { return ceilingOk(runs, this.band); };
+
+  Mountain.prototype.skiPaths = function (from, to, limit) {
+    limit = limit || 40;
+    var legs = this.legCap(), self = this;
+    var out = [], seen = {}, pq = [{c: 0, nodes: [from], runs: []}];
+    while (pq.length && out.length < limit) {
+      pq.sort(function (a, b) { return a.c - b.c; });
+      var cur = pq.shift(), here = cur.nodes[cur.nodes.length - 1];
+      if (here === to && cur.nodes.length > 1) { out.push({minutes: cur.c, nodes: cur.nodes, runs: cur.runs}); continue; }
+      var k = here + '|' + cur.nodes.length;
+      if (k in seen && cur.c > seen[k]) continue;
+      seen[k] = cur.c;
+      if (cur.nodes.length > legs) continue;
+      (this.ski[here] || []).forEach(function (L) {
+        if (cur.nodes.indexOf(L.to) >= 0) return;
+        if (!self.canSki(L.runs)) return;
+        pq.push({c: cur.c + L.minutes, nodes: cur.nodes.concat([L.to]),
+                 runs: cur.runs.concat(L.runs)});
+      });
+    }
+    return out;
+  };
+
+  // ------------------------------------------------- the rule layers (2 to 4)
+  function roadShare(runs) {
+    var tot = 0, road = 0;
+    runs.forEach(function (r) {
+      var mi = first(D.len_mi, r, null), w = mi || 0.3;
+      tot += w;
+      if (ROAD[diffOf(r)]) road += w;
+    });
+    return tot ? road / tot : 0;
+  }
+
+  function userVal(section, id, key) {
+    var u = D.user && D.user[section];
+    if (!u) return null;
+    for (var i = 0; i < u.length; i++)
+      if (u[i].id === id) return key ? u[i].value[key] : u[i].value;
+    return null;
+  }
+
+  Mountain.prototype.score = function (leg, dest, asked) {
+    var runs = leg.runs, fired = [], cost = leg.minutes, band = this.band;
+    if (!ceilingOk(runs, band)) return {cost: Infinity, fired: ['USER-01']};
+
+    // ROUTE-01, a ban and not a penalty: nobody at band 3 or above scoots a
+    // road across the mountain, and there is no ski alternative, so the planner
+    // has to ride a lift instead.
+    if (band >= 3 && runs.indexOf('Sleepytime Road') >= 0 && leg.from !== leg.to)
+      if (dest === 'p21.base' || dest === 'cluster:blue_sky')
+        return {cost: Infinity, fired: ['ROUTE-01']};
+
+    var rs = roadShare(runs);
+    if (rs > 0) {
+      var mult = (userVal('taste', 'USER-04', 'road_weight_multiplier')) || 1.5;
+      cost += rs * leg.minutes * 0.6 * mult;
+      fired.push('ROUTE-06+USER-04');
+    }
+
+    // ROUTE-02, the base approach. Riva Catwalk leads for Vail Village and
+    // Golden Peak; Mill Creek Road and the run 38 sink. Destination-aware, so
+    // Lionshead is untouched and still gets Mill Creek Road.
+    var r2 = D.route2;
+    if (r2 && r2.applies_to_destinations.indexOf(dest) >= 0) {
+      if (runs.some(function (r) { return r2.demote_runs.indexOf(r) >= 0; })) {
+        cost += 6; fired.push('ROUTE-02 demote');
+      }
+      if (runs.some(function (r) { return r2.prefer_runs.indexOf(r) >= 0; })) {
+        cost -= 2; fired.push('ROUTE-02 prefer');
+      }
+    }
+
+    // ROUTE-11. Off the bottom of #11 the catwalk is Northface, and Choker is
+    // the Highline rule only. Ranked on road minutes ahead of clock minutes.
+    var atEleven = (leg.from === 'p6.top' || leg.from === 'p11.base');
+    if (atEleven || runs.indexOf('Choker Cut Off') >= 0 ||
+        runs.indexOf('Northface Catwalk (top)') >= 0) {
+      if (dest !== 'p10.base') {
+        if (runs.indexOf('Choker Cut Off') >= 0) { cost += 5; fired.push('ROUTE-11 Choker demoted'); }
+        if (runs.indexOf('Northface Catwalk (top)') >= 0) { cost -= 3; fired.push('ROUTE-11 Northface preferred'); }
+      } else if (runs.indexOf('Choker Cut Off') >= 0) {
+        cost -= 3; fired.push('ROUTE-11 Choker is the Highline rule');
+      }
+    }
+
+    // THE TIER LIST. A niche line is not offered unless it was asked for by
+    // name. This is what keeps WFO out of a normal day while leaving Sun Up
+    // Catwalk as the way through.
+    runs.forEach(function (r) {
+      if (tagTier(r) === 'niche' && asked.indexOf(r) < 0) {
+        cost += 4; fired.push('tier: ' + r + ' is niche');
+      }
+    });
+    return {cost: cost, fired: fired};
+  };
+
+  Mountain.prototype.pick = function (paths, dest, asked, legfrom) {
+    var self = this, scored = paths.map(function (p) {
+      var s = self.score({runs: p.runs, minutes: p.minutes,
+                          from: legfrom || p.nodes[0], to: dest}, dest, asked);
+      return {cost: s.cost, p: p, fired: s.fired};
+    }).filter(function (x) { return x.cost !== Infinity; });
+
+    // A NAMED RUN IS A PIN, NOT A DISCOUNT (ORDER-06). Taking the tier penalty
+    // off WFO was not enough to route him to WFO, because the road weighting on
+    // Sleepytime still buried it. A run asked for by name filters the
+    // candidates rather than nudging their cost.
+    if (asked.length) {
+      var pinned = scored.filter(function (x) {
+        return x.p.runs.some(function (r) { return asked.indexOf(r) >= 0; });
+      });
+      if (pinned.length) { scored = pinned; scored.forEach(function (x) { x.fired = x.fired.concat(['ORDER-06 pin']); }); }
+    }
+
+    // A NAMED RUN IS SKIED TO ITS OWN END. "Ski Yonder" means Yonder down to
+    // the bottom of #9, not Yonder peeled off early onto Yonder Gully. Both are
+    // legal and within half a minute, so without this the longer chain wins on
+    // noise. His turn labels are the only thing that answers it: straight means
+    // the line carried on under you.
+    function peels(p) {
+      var n = 0;
+      for (var i = 0; i < p.runs.length - 1; i++)
+        if (asked.indexOf(p.runs[i]) >= 0 && !stayedOn(p.runs[i], p.runs[i + 1])) n++;
+      return n;
+    }
+    function key(x) { return x.cost + 2.0 * peels(x.p); }
+    scored.sort(function (a, b) { return key(a) - key(b); });
+
+    // GROOMING BREAKS A NEAR-TIE. Yonder against Yonder Gully: nearly the same,
+    // interchangeable, but Yonder gets groomed and that is definitely a plus.
+    if (scored.length > 1) {
+      var g = (userVal('taste', 'USER-05', 'grooming') || 4) / 5;
+      var floor = key(scored[0]);
+      var span = Math.min(1.5, Math.max(0.5, floor * 0.20));
+      var near = scored.filter(function (x) { return key(x) <= floor + span; });
+      if (near.length > 1) {
+        var groom = function (x) {
+          return x.p.runs.filter(function (r) {
+            return (D.groomedUsual || []).indexOf(r) >= 0;
+          }).length;
+        };
+        near.sort(function (a, b) { return (groom(b) * g - groom(a) * g) || (key(a) - key(b)); });
+        if (groom(near[0]) > 0) near[0].fired = near[0].fired.concat(['USER-05 grooming breaks the tie']);
+        var rest = scored.filter(function (x) { return near.indexOf(x) < 0; });
+        scored = near.concat(rest);
+      }
+    }
+    return scored;
+  };
+
+  Mountain.prototype.hop = function (from, to, asked, avoid) {
+    asked = asked || []; avoid = avoid || {};
+    var ak = Object.keys(avoid).sort().join('~');
+    var k = 'H' + from + '>' + to + '|' + asked.join(',') + '|' + ak;
+    if (k in this.cache) return this.cache[k];
+    var out = null;
+    if (from === to) out = {minutes: 0, base: 0, runs: [], fired: [], stops: 0};
+    else {
+      var scored = this.pick(this.skiPaths(from, to, 40), to, asked, from);
+      // THE REPEAT CAP REACHES TRAVEL TOO. A line already skied three times is
+      // spent: take the next chain his rules rank, not the same one again.
+      if (Object.keys(avoid).length) {
+        var fresh = scored.filter(function (x) { return !avoid[x.p.runs.join('>')]; });
+        if (fresh.length) scored = fresh;
+      }
+      if (scored.length) {
+        var p = scored[0].p, base = p.minutes, pc = this.pace(p.runs, base);
+        var stops = Math.max(0, p.runs.length - 1);
+        out = {minutes: pc.minutes + stops * D.ops.buffer.stop * this.stopScale(), base: base,
+               runs: p.runs, fired: scored[0].fired, stops: stops,
+               mult: pc.mult, tier: pc.tier, nodes: p.nodes};
+      }
+    }
+    this.cache[k] = out;
+    return out;
+  };
+
+  // A LAP IS NOT ONE LINE. "A lap is the top 5 fastest ways back to that lift,
+  // per lift." Asking for the single best chain makes every lap identical,
+  // which is how three Boomers in a row happened.
+  Mountain.prototype.lapLines = function (top, base, k) {
+    k = k || 5;
+    var ck = 'L' + top + '>' + base + '|' + k;
+    if (ck in this.cache) return this.cache[ck];
+    var scored = this.pick(this.skiPaths(top, base, 60), base, [], top);
+    var out = [], seen = {};
+    for (var i = 0; i < scored.length && out.length < k; i++) {
+      var p = scored[i].p;
+      if (!p.runs.length) continue;
+      var sig = p.runs.join('>');
+      if (seen[sig]) continue;
+      seen[sig] = 1;
+      var pc = this.pace(p.runs, p.minutes);
+      out.push({minutes: pc.minutes + Math.max(0, p.runs.length - 1) * D.ops.buffer.stop * this.stopScale(),
+                base: p.minutes, runs: p.runs, sig: sig});
+    }
+    this.cache[ck] = out;
+    return out;
+  };
+
+  root.SKOPE_PLANNER_CORE = {load: load, Mountain: Mountain, mins: mins, hhmm: hhmm,
+                             place: place, display: display, diffOf: diffOf,
+                             BAND: BAND, GONDOLA: GONDOLA, keysFor: keysFor,
+                             tagTier: tagTier, data: function () { return D; }};
+  var API = root.SKOPE_PLANNER_CORE;
+}(typeof window !== 'undefined' ? window : global));

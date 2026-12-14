@@ -1,0 +1,578 @@
+/*
+  SKOPE PLANNER — the day builder, in the browser. Part two.
+
+  ORDER-04 and ORDER-06 made real: order exhaustively INSIDE an area, then beam
+  search over area sequences. An area holds at most four lifts, so every legal
+  permutation can be enumerated and the space collapses to something provably
+  best rather than heuristic. Searching lift by lift instead gives the scattered
+  day he rejected: "26 of 26 is not enough if you're popping around and
+  circling back."
+*/
+(function (root) {
+  'use strict';
+  var C = root.SKOPE_PLANNER_CORE;
+  var hhmm = C.hhmm, mins = C.mins;
+
+  function D() { return C.data(); }
+  function AREAS() { return D().ops.areas; }
+  function areaOf(pid) {
+    var A = AREAS();
+    for (var a in A) if (A[a].indexOf(pid) >= 0) return a;
+    return null;
+  }
+
+  // ----------------------------------------------------------- moving about
+  function travel(M, from, to, t, avoid, prefer, preferAt) {
+    if (from === to) return {minutes: 0, moves: []};
+    var h = M.hop(from, to, [], avoid);
+    if (h) return {minutes: h.minutes, moves: [{kind: 'ski', runs: h.runs, minutes: h.minutes, to: to}]};
+    // RIDING COUNTS AS GETTING THERE. Game Creek has one lift out, and reaching
+    // a bowl needs a front-side ride, so when there is no ski route at all this
+    // searches skis and chairs together on the clock.
+    var best = {}, pq = [{c: 0, at: from, moves: []}];
+    best[from] = 0;
+    var guard = 0;
+    while (pq.length && guard++ < 4000) {
+      pq.sort(function (a, b) { return a.c - b.c; });
+      var cur = pq.shift();
+      if (cur.at === to) return {minutes: cur.c, moves: cur.moves};
+      if (cur.c > (best[cur.at] === undefined ? Infinity : best[cur.at]) + 1e-9) continue;
+      (M.ski[cur.at] || []).forEach(function (L) {
+        if (!ceil(M, L.runs)) return;
+        var pc = M.pace(L.runs, L.minutes);
+        var pm = pc.minutes + Math.max(0, L.runs.length - 1) * D().ops.buffer.stop * M.stopScale();
+        var nc = cur.c + pm;
+        if (nc < (best[L.to] === undefined ? Infinity : best[L.to]) - 1e-9) {
+          best[L.to] = nc;
+          pq.push({c: nc, at: L.to, moves: cur.moves.concat([{kind: 'ski', runs: L.runs, minutes: pm, to: L.to}])});
+        }
+      });
+      (M.board[cur.at] || []).forEach(function (pid) {
+        var bt = t + cur.c;
+        if (bt < M.opens(pid) || bt > M.closes(pid)) return;
+        var r = M.ride(pid, bt), top = M.topOf(pid);
+        if (!top) return;
+        var nc = cur.c + (r.top - bt);
+        // THE WAY OUT OF A BASE IS HIS CALL. Gondola One out of Vail Village,
+        // Eagle Bahn or Born Free out of Lionshead, Riva Bahn out of Golden
+        // Peak. Only at that base, and graded by his order.
+        // FORCED MEANS FORCED. A head start was not enough, because a 1,517 ft
+        // ride can never win a race against a 188 ft one.
+        if (prefer && prefer.length && cur.at === preferAt && prefer.indexOf(pid) < 0) return;
+        if (nc < (best[top] === undefined ? Infinity : best[top]) - 1e-9) {
+          best[top] = nc;
+          pq.push({c: nc, at: top, moves: cur.moves.concat([{kind: 'lift', pid: pid, minutes: nc - cur.c, to: top, rise: r.rise}])});
+        }
+      });
+    }
+    return null;
+  }
+
+  function ceil(M, runs) {
+    for (var i = 0; i < runs.length; i++) {
+      var d = C.diffOf(runs[i]);
+      if (d && (C.BAND[d] || 9) > M.band) return false;
+    }
+    return true;
+  }
+
+  // -------------------------------------------------------------- ordering
+  function permutations(a) {
+    if (a.length <= 1) return [a.slice()];
+    var out = [];
+    a.forEach(function (x, i) {
+      var rest = a.slice(0, i).concat(a.slice(i + 1));
+      permutations(rest).forEach(function (p) { out.push([x].concat(p)); });
+    });
+    return out;
+  }
+
+  // ORDER-03's three structural laws are not preferences, they are forced by
+  // in-degree, and hand-ordering keeps failing on exactly these three: #16's
+  // only predecessor is 6m, #22's is #21, and Blue Sky locks 37 then 38 then 39.
+  function orders(lifts) {
+    var laws = D().ops.structural_laws, lock = D().ops.blue_sky_lock;
+    return permutations(lifts).filter(function (perm) {
+      for (var i = 0; i < laws.length; i++) {
+        var a = laws[i][0], b = laws[i][1];
+        if (perm.indexOf(b) >= 0 && (perm.indexOf(a) < 0 || perm.indexOf(a) !== perm.indexOf(b) - 1)) return false;
+      }
+      var bs = perm.filter(function (p) { return lock.indexOf(p) >= 0; });
+      for (var j = 1; j < bs.length; j++)
+        if (lock.indexOf(bs[j]) < lock.indexOf(bs[j - 1])) return false;
+      return true;
+    });
+  }
+
+  // A CUL-DE-SAC IS ORDERED INSIDE ITS NEIGHBOUR (ORDER-07). Cascade's base
+  // only leaves by riding #20 and #20 only reaches Lionshead, so Cascade is
+  // visited DURING the Lionshead sweep with an unridden Lionshead lift left to
+  // climb out on. Bonus lifts are filtered BEFORE any permutation, or Golden
+  // Peak becomes unsolvable (#16 needs 6m) and the search returns nothing.
+  function orderingGroups(liftSet) {
+    var A = AREAS(), groups = {};
+    for (var a in A) {
+      var got = A[a].filter(function (p) { return liftSet[p]; });
+      if (got.length) groups[a] = got;
+    }
+    var sac = D().ops.cul_de_sac;
+    for (var s in sac) {
+      var host = sac[s];
+      if (groups[s] && groups[host]) {
+        groups[host + ' & ' + s] = groups[host].concat(groups[s]);
+        delete groups[host]; delete groups[s];
+      }
+    }
+    return groups;
+  }
+
+  // ------------------------------------------------------------------ laps
+  function seenPaths(rows) {
+    var out = {};
+    rows.forEach(function (r) {
+      if (r.kind === 'ski') { var k = r.runs.join('>'); out[k] = (out[k] || 0) + 1; }
+    });
+    return out;
+  }
+
+  function lapOptions(M, node, t, used, cap) {
+    var L1 = D().ops.lap_tier['1'], L2 = D().ops.lap_tier['2'], out = [];
+    (M.board[node] || []).forEach(function (pid) {
+      var tier = L1.indexOf(pid) >= 0 ? 1 : (L2.indexOf(pid) >= 0 ? 2 : 0);
+      if (!tier) return;
+      if (t < M.opens(pid) || t > M.closes(pid)) return;
+      var top = M.topOf(pid);
+      M.lapLines(top, node).forEach(function (back) {
+        if ((used[back.sig] || 0) >= 3) return;
+        var r = M.ride(pid, t);
+        out.push({pid: pid, minutes: (r.top - t) + back.minutes, rise: r.rise,
+                  runs: back.runs, sig: back.sig, queue: r.queue, tier: tier,
+                  back: back.minutes});
+      });
+    });
+    // best vertical per minute, tier 1 ahead of tier 2, fresh lines ahead of
+    // ones already skied: novelty is 5 of 5 on his taste dial
+    out.sort(function (a, b) {
+      return (a.tier - b.tier) || ((used[a.sig] || 0) - (used[b.sig] || 0)) ||
+             (b.rise / Math.max(b.minutes, 1) - a.rise / Math.max(a.minutes, 1));
+    });
+    return out;
+  }
+
+  // Fill the time between here and the next commitment with laps, rather than
+  // standing in a line early or arriving at lunch an hour before you wanted it.
+  // This is what turns a sweep into a day.
+  function stretch(M, node, clock, until, used, rows, rise, returnTo, liftCap, pack) {
+    liftCap = liftCap || 3;
+    // The fill was lapping every spare minute, which is the all-out day his own
+    // benchmark puts at 48,000 to 54,000 ft. A pin still gets the whole gap,
+    // because a pin outranks taste (ORDER-06).
+    var share = pack ? 1 : ((D().ops.fill_share || {})[String(M.band)] || 1);
+    if (share < 1 && until > clock) until = clock + (until - clock) * share;
+    var here = node, runsOf = {}, guard = 0;
+    while (guard++ < 60) {
+      var avail = lapOptions(M, here, clock, used).filter(function (L) { return (runsOf[L.pid] || 0) < liftCap; });
+      if (!avail.length) {
+        // IF THERE IS NOTHING TO LAP WHERE YOU STAND, GO WHERE THERE IS. Two
+        // Elk sits on top of Sourdough and no lift boards there, so a fill that
+        // can only lap its own spot gives up at lunch.
+        var best = null;
+        for (var nd in M.board) {
+          if (nd === here) continue;
+          var tr = travel(M, here, nd, clock);
+          if (!tr || !tr.moves.length) continue;
+          if (!lapOptions(M, nd, clock + tr.minutes, used).filter(function (L) { return (runsOf[L.pid] || 0) < liftCap; }).length) continue;
+          var back = 0;
+          if (returnTo) {
+            var rb = M.hop(nd, returnTo);
+            if (!rb) continue;
+            back = rb.minutes;
+          }
+          if (clock + tr.minutes + back > until) continue;
+          if (!best || tr.minutes < best.m) best = {m: tr.minutes, nd: nd, moves: tr.moves};
+        }
+        if (!best) break;
+        best.moves.forEach(function (mv) {
+          if (mv.kind === 'lift') { rows.push({kind: 'lift', pid: mv.pid, at: clock, rise: mv.rise, access: true}); rise += mv.rise; }
+          else rows.push({kind: 'ski', runs: mv.runs, at: clock});
+          clock += mv.minutes;
+        });
+        here = best.nd;
+        avail = lapOptions(M, here, clock, used).filter(function (L) { return (runsOf[L.pid] || 0) < liftCap; });
+      }
+      var placed = false;
+      for (var i = 0; i < avail.length; i++) {
+        var L = avail[i];
+        if (clock + L.minutes <= until) {
+          runsOf[L.pid] = (runsOf[L.pid] || 0) + 1;
+          rows.push({kind: 'lift', pid: L.pid, at: clock, rise: L.rise, queue: L.queue, lap: true});
+          clock += L.minutes - L.back;
+          rows.push({kind: 'ski', runs: L.runs, at: clock});
+          clock += L.back;
+          rise += L.rise;
+          used[L.sig] = (used[L.sig] || 0) + 1;
+          placed = true;
+          break;
+        }
+      }
+      if (!placed) break;
+    }
+    if (returnTo && here !== returnTo) {
+      var b = M.hop(here, returnTo);
+      if (b) {
+        if (b.runs.length) rows.push({kind: 'ski', runs: b.runs, at: clock});
+        clock += b.minutes;
+        here = returnTo;
+      }
+    }
+    return {clock: clock, rise: rise, node: here};
+  }
+
+  // ------------------------------------------------------------------ walk
+  function walkArea(M, startNode, t, seq, pins, state) {
+    var rows = [], node = startNode, clock = t, rise = 0, B = D().ops.buffer;
+    for (var i = 0; i < seq.length; i++) {
+      var pid = seq[i], bn = M.boardOf[pid];
+      if (!bn) return null;
+      if (node !== bn) {
+        var cnt = seenPaths((state.allRows || []).concat(rows)), spent = {};
+        for (var k in cnt) if (cnt[k] >= 3) spent[k] = 1;
+        // A LIFT A SKIER CANNOT REACH DROPS OUT, IT DOES NOT KILL THE DAY.
+        // Pride #26 is in the Lionshead area and a beginner cannot legally get
+        // to its base, so one unreachable chair meant no beginner day at all.
+        if (!travel(M, node, bn, clock)) {
+          (state.dropped = state.dropped || []).push(pid);
+          continue;
+        }
+        // The forced exit governs the ride OUT of lunch and nothing after it.
+        var xp = state.exitUsed ? null : state.exitPref;
+        var tr = travel(M, node, bn, clock, spent, xp, state.exitAt);
+        if (xp && xp.length && tr && tr.moves.some(function (m) { return m.kind === 'lift'; }))
+          state.exitUsed = true;
+        if (!tr) return null;
+        tr.moves.forEach(function (mv) {
+          if (mv.kind === 'lift') { rows.push({kind: 'lift', pid: mv.pid, at: clock, rise: mv.rise, access: true}); rise += mv.rise; }
+          else rows.push({kind: 'ski', runs: mv.runs, at: clock});
+          clock += mv.minutes;
+        });
+        node = bn;
+      }
+      if (clock < M.opens(pid)) clock = M.opens(pid);
+      // THE LUNCH WINDOW, his rule: five minutes either side for a walk-in, and
+      // no late side at all anywhere that takes a reservation ("you gotta be
+      // early if not on time"). If riding now would sit you down too early, lap
+      // where you stand until it is time.
+      var lv = pins.lunch;
+      if (lv && !state.lunchDone && D().ops.venues[lv[0]].ride.indexOf(pid) >= 0) {
+        var W = D().ops.lunch_window;
+        var late = D().ops.venues[lv[0]].reservation ? W.reservation_late : W.walkin_late;
+        var rideLen = M.queue(pid, clock) + B.load + M.rideMin(pid) + B.unload;
+        var want = lv[1] - rideLen;
+        if (clock < want - late) {
+          var cnt2 = seenPaths((state.allRows || []).concat(rows));
+          // A PIN OUTRANKS LAP VARIETY (ORDER-06). The three-per-PATH cap still
+          // holds, so six laps means six different lines.
+          var st = stretch(M, bn, clock, want, cnt2, rows, 0, bn, 6, true);
+          clock = st.clock;
+          state.riseExtra = (state.riseExtra || 0) + st.rise;
+        }
+      }
+      if (clock > M.closes(pid)) return null;
+      var r = M.ride(pid, clock);
+      rows.push({kind: 'lift', pid: pid, at: clock, rise: r.rise, queue: r.queue});
+      rise += r.rise;
+      clock = r.top;
+      node = M.topOf(pid);
+      // THE LUNCH PAUSE GOES INSIDE THE CLOCK DURING THE SEARCH. Tracking only
+      // when #14 gets ridden reported 2:48pm on a day that finished 3:34pm and
+      // would have failed the Blue Sky closes once 40 minutes went in.
+      if (lv && !state.lunchDone && D().ops.venues[lv[0]].ride.indexOf(pid) >= 0) {
+        state.lunchAt = clock;
+        state.lunchDone = true;
+        rows.push({kind: 'lunch', venue: lv[0], at: clock});
+        clock += (pins.lunchMin || 40);
+      }
+    }
+    return {rows: rows, clock: clock, node: node, rise: rise + (state.riseExtra || 0),
+            dropped: state.dropped || []};
+  }
+
+  // A DESCENT IS ONE CHAIN. The search emits one row per atomic leg, so Post
+  // Road came out as three rows at the same minute and read as three repeats of
+  // a run skied once. Flap Jack / Flap Jack is the same artifact inside a chain.
+  function tidy(rows) {
+    var out = [];
+    rows.forEach(function (r) {
+      if (r.kind === 'ski' && out.length && out[out.length - 1].kind === 'ski') {
+        var prev = out[out.length - 1], runs = prev.runs.slice();
+        r.runs.forEach(function (x) { if (!runs.length || runs[runs.length - 1] !== x) runs.push(x); });
+        prev.runs = runs;
+        return;
+      }
+      if (r.kind === 'ski') {
+        var runs2 = [];
+        r.runs.forEach(function (x) { if (!runs2.length || runs2[runs2.length - 1] !== x) runs2.push(x); });
+        r = Object.assign({}, r, {runs: runs2});
+      }
+      out.push(Object.assign({}, r));
+    });
+    return out;
+  }
+
+  // Ski to the door and eat. For the venues no lift rides you to: a village
+  // base, the Dawg Haus, Mid-Vail. A walk-in gets five minutes either side and
+  // you sit down when you get there; anywhere that takes a reservation, and
+  // anything at the bottom of a village, gets no late side at all, so if you
+  // would arrive early you lap on the way rather than stand at the door.
+  function eatAt(M, node, clock, pins, state) {
+    var venue = pins.lunch[0], want = pins.lunch[1];
+    var dest = D().ops.venues[venue].node;
+    if (!dest) return null;
+    var rows = [], c = clock, rise = 0;
+    var tr = travel(M, node, dest, c);
+    if (!tr) return null;
+    var rideIn = tr.moves.reduce(function (a, m) { return a + m.minutes; }, 0);
+    var W = D().ops.lunch_window;
+    var late = D().ops.venues[venue].reservation ? W.reservation_late : W.walkin_late;
+    if (c + rideIn < want - late) {
+      var st = stretch(M, node, c, want - rideIn, seenPaths(state.allRows || []),
+                       rows, 0, node, 6, true);
+      c = st.clock; rise += st.rise; node = st.node;
+      tr = travel(M, node, dest, c);
+      if (!tr) return null;
+    }
+    tr.moves.forEach(function (mv) {
+      if (mv.kind === 'lift') { rows.push({kind: 'lift', pid: mv.pid, at: c, rise: mv.rise, access: true}); rise += mv.rise; }
+      else rows.push({kind: 'ski', runs: mv.runs, at: c});
+      c += mv.minutes;
+    });
+    state.lunchAt = c;
+    state.lunchDone = true;
+    rows.push({kind: 'lunch', venue: venue, at: c});
+    c += (pins.lunchMin || 40);
+    state.exitAt = dest;
+    // Gopher Hill is in the list for a beginner and out of it for everybody
+    // else, the same shape as his Wapiti #24 rule. Two Elk has no exit rule at
+    // all: his words, after lunch you can ride literally anything.
+    var ek = M.band <= 2 ? 'exit_beginner' : 'exit';
+    state.exitPref = D().ops.venues[venue][ek] || D().ops.venues[venue].exit || [];
+    state.exitUsed = false;
+    return {rows: rows, clock: c, node: dest, rise: rise};
+  }
+
+  function build(req) {
+    var M = new C.Mountain({band: req.band || 4, powder: !!req.powder,
+                            season: req.season || 'late',
+                            closedLifts: req.closedLifts || [],
+                            closedRuns: req.closedRuns || [],
+                            openOnly: req.openOnly || null});
+    var t0 = mins(req.startTime || '08:30');
+    var start = C.place(req.start), finish = C.place(req.finish || req.start);
+    var pins = {lunch: null, lunchMin: req.lunchMin || 40};
+    if (req.lunch) pins.lunch = [req.lunch[0], mins(req.lunch[1])];
+
+    var liftSet = {}, A = AREAS();
+    if (req.lifts) req.lifts.forEach(function (p) { liftSet[p] = 1; });
+    else {
+      var want = req.areas || Object.keys(A);
+      want.forEach(function (a) { (A[a] || []).forEach(function (p) { liftSet[p] = 1; }); });
+      D().ops.bonus_lifts.forEach(function (p) { delete liftSet[p]; });
+    }
+    if ((req.band || 4) > 2) D().ops.beginner_only_lifts.forEach(function (p) { delete liftSet[p]; });
+    (req.closedLifts || []).forEach(function (p) { delete liftSet[p]; });
+    Object.keys(liftSet).forEach(function (p) { if (!D().pods[p]) delete liftSet[p]; });
+    // a pinned venue drags its carrier lift into the day even when the area it
+    // belongs to was never asked for
+    if (pins.lunch) {
+      var carriers = D().ops.venues[pins.lunch[0]].ride;
+      if (carriers.length && !carriers.some(function (p) { return liftSet[p]; })) liftSet[carriers[0]] = 1;
+    }
+
+    var groups = orderingGroups(liftSet), names = Object.keys(groups), perms = {};
+    names.forEach(function (a) { perms[a] = orders(groups[a]); });
+    if (!names.length) return null;
+    // A SKI-TO LUNCH IS A STEP THE SWEEP ORDERS, not a coincidence. Two Elk
+    // hangs off a lift, so pinning it pins #14. A village base hangs off
+    // nothing, so a front-side day with lunch at the bottom of Vail Village
+    // returned nothing at all until the stop got the standing of an area.
+    // A LUNCH STOP IS A STEP THE SWEEP ORDERS, for every venue. His correction:
+    // TWO ELK HAS TWO WAYS IN, Sourdough #14 to the door and Orient #21 skied
+    // from its top, so pinning only the ride lifts made #14 the single answer.
+    var lunchStop = null;
+    if (pins.lunch) {
+      lunchStop = '** ' + pins.lunch[0];
+      names.push(lunchStop);
+      perms[lunchStop] = [[]];
+    }
+
+    var beamWidth = req.beam || 24, full = (1 << names.length) - 1;
+    var layer = {};
+    layer[0] = [{sc: 0, clock: t0, node: start, rows: [], rise: 0, lunchDone: false, lunchAt: null, used: {}}];
+    var done = null;
+
+    for (var step = 0; step < names.length; step++) {
+      var nxt = {};
+      for (var mask in layer) {
+        layer[mask].forEach(function (S) {
+          names.forEach(function (a, i) {
+            if (+mask & (1 << i)) return;
+            perms[a].forEach(function (seq) {
+              var st = {lunchDone: S.lunchDone, lunchAt: S.lunchAt,
+                        used: Object.assign({}, S.used), allRows: S.rows,
+                        exitPref: S.exitPref, exitAt: S.exitAt,
+                        exitUsed: S.exitUsed};
+              var w;
+              if (a === lunchStop) {
+                // ALREADY EATEN IS ALREADY DONE. Skipping the stop when lunch
+                // fired during an area walk left it permanently unticked, so
+                // the sweep could never complete and the day came back empty.
+                if (S.lunchDone) w = {rows: [], clock: S.clock, node: S.node, rise: 0};
+                else w = eatAt(M, S.node, S.clock, pins, st);
+              } else {
+                w = walkArea(M, S.node, S.clock, seq, pins, st);
+              }
+              if (!w) return;
+              var nm = (+mask) | (1 << i);
+              var nrows = S.rows.concat([{kind: 'area', name: a, at: S.clock}], w.rows);
+              if (w.dropped && w.dropped.length)
+                nrows = nrows.concat([{kind: 'dropped', lifts: w.dropped, at: w.clock}]);
+              var pen = 0;
+              if (pins.lunch && st.lunchAt) pen = Math.abs(st.lunchAt - pins.lunch[1]) * 3;
+              // THE FIRST CHAIR AFTER A BASE LUNCH IS THE WAY OUT. Preferring
+              // it inside travel is not enough: when the area swept next OWNS
+              // the base, its own permutation picks the lift.
+              if (S.exitPref && S.exitPref.length && S.exitAt && w.rows.length) {
+                var fl = null;
+                for (var q = 0; q < w.rows.length && !fl; q++) if (w.rows[q].kind === 'lift') fl = w.rows[q];
+                if (fl && M.boardOf[fl.pid] === S.exitAt) {
+                  if (S.exitPref.indexOf(fl.pid) < 0) return;   // forced
+                  pen += 2 * S.exitPref.indexOf(fl.pid);
+                }
+              }
+              // ORDER-02 AND ORDER-01 TOGETHER. Riding a lift that belongs to
+              // an area still unswept is the loop he refuses. It stays legal,
+              // because reaching the bowls genuinely needs a front-side ride,
+              // but it has to cost something.
+              w.rows.forEach(function (rr) {
+                if (rr.kind === 'lift' && rr.access) {
+                  var ao = areaOf(rr.pid), idx = -1;
+                  names.forEach(function (n2, j) { if (n2.indexOf(ao) >= 0) idx = j; });
+                  if (ao && idx >= 0 && !((nm >> idx) & 1)) pen += 8;
+                }
+              });
+              (nxt[nm] = nxt[nm] || {});
+              (nxt[nm][w.node] = nxt[nm][w.node] || []).push({
+                sc: S.sc + pen, clock: w.clock, node: w.node, rows: nrows,
+                rise: S.rise + w.rise, lunchDone: st.lunchDone, lunchAt: st.lunchAt,
+                used: st.used, exitPref: st.exitPref, exitAt: st.exitAt,
+                exitUsed: st.exitUsed});
+            });
+          });
+        });
+      }
+      layer = {};
+      for (var nm2 in nxt) {
+        var keep = [];
+        for (var nd in nxt[nm2]) {
+          var cs = nxt[nm2][nd];
+          cs.sort(function (a, b) { return (a.sc - b.sc) || (a.clock - b.clock); });
+          keep = keep.concat(cs.slice(0, 2));
+        }
+        keep.sort(function (a, b) { return (a.sc - b.sc) || (a.clock - b.clock); });
+        layer[nm2] = keep.slice(0, beamWidth);
+      }
+      if (layer[full]) { done = layer[full]; break; }
+    }
+    if (!done) return null;
+
+    var out = [];
+    done.slice(0, 6).forEach(function (S) {
+      if (pins.lunch && !S.lunchDone) return;
+      var rws = S.rows.slice(), c = S.clock, rise = S.rise, node = S.node;
+      // USE THE WHOLE DAY. He skis first chair to last chair (USER-07), so a
+      // sweep that runs out of lifts at half twelve is not the day he asked for.
+      if (req.finishBy) {
+        var home0 = travel(M, node, finish, c);
+        if (home0) {
+          var st2 = stretch(M, node, c, mins(req.finishBy) - home0.minutes, seenPaths(rws), rws, 0);
+          c = st2.clock; rise += st2.rise; node = st2.node;
+        }
+      }
+      var home = travel(M, node, finish, c);
+      if (!home) return;
+      home.moves.forEach(function (mv) {
+        if (mv.kind === 'lift') { rws.push({kind: 'lift', pid: mv.pid, at: c, rise: mv.rise, access: true}); rise += mv.rise; }
+        else rws.push({kind: 'ski', runs: mv.runs, at: c});
+        c += mv.minutes;
+      });
+      if (req.finishBy && c > mins(req.finishBy)) return;
+      out.push({score: S.sc, finish: c, rows: tidy(rws), rise: rise, lunchAt: S.lunchAt, M: M});
+    });
+    // A PIN IS A CONSTRAINT, SO IT DECIDES THE PICK. Scoring alone let a plan
+    // whose lunch landed ten minutes early beat one that hit the window.
+    function misses(p) {
+      if (!pins.lunch) return 0;
+      if (p.lunchAt === null || p.lunchAt === undefined) return 1;
+      var v = D().ops.venues[pins.lunch[0]], W = D().ops.lunch_window;
+      var late = v.reservation ? W.reservation_late : W.walkin_late;
+      var early = v.reservation ? W.reservation_early : W.walkin_early;
+      var got = Math.round(p.lunchAt), want = Math.round(pins.lunch[1]);
+      return (got >= want - early && got <= want + late) ? 0 : 1;
+    }
+    out.sort(function (a, b) {
+      return (misses(a) - misses(b)) || (a.score - b.score) || (a.finish - b.finish);
+    });
+    return out[0] || null;
+  }
+
+  // ----------------------------------------------------------------- audit
+  // A plan that renders is not a plan that is legal, and every bug in this
+  // project so far has been found by measuring rather than by reading.
+  function audit(plan, req) {
+    var M = plan.M, bad = [], note = [], lifts = plan.rows.filter(function (r) { return r.kind === 'lift'; });
+    lifts.forEach(function (r) {
+      if (r.at < M.opens(r.pid) - 1e-6)
+        bad.push(M.liftName(r.pid) + ' ' + M.num(r.pid) + ' boards ' + hhmm(r.at) + ', opens ' + hhmm(M.opens(r.pid)));
+      if (r.at > M.closes(r.pid) + 1e-6)
+        bad.push(M.liftName(r.pid) + ' ' + M.num(r.pid) + ' boards ' + hhmm(r.at) + ', closed ' + hhmm(M.closes(r.pid)));
+    });
+    plan.rows.forEach(function (r) {
+      if (r.kind !== 'ski') return;
+      var over = r.runs.filter(function (x) { return (C.BAND[C.diffOf(x)] || 0) > M.band; });
+      if (over.length) bad.push('above the ceiling at ' + hhmm(r.at) + ': ' + over.join(', '));
+    });
+    var seen = seenPaths(plan.rows);
+    for (var k in seen) if (seen[k] > 3) bad.push(seen[k] + ' repeats of ' + k.split('>').join(' / '));
+    if (req.lunch) {
+      var want = mins(req.lunch[1]), got = plan.lunchAt;
+      if (got === null || got === undefined) bad.push('lunch at ' + req.lunch[0] + ' never happened');
+      else {
+        // EARLY IS FINE WHERE LATE IS NOT: "you gotta be early if not on time."
+        var W = D().ops.lunch_window, res = D().ops.venues[req.lunch[0]].reservation;
+        var late = res ? W.reservation_late : W.walkin_late;
+        var early = res ? W.reservation_early : W.walkin_early;
+        got = Math.round(got); want = Math.round(want);
+        if (got > want + late || got < want - early)
+          bad.push(req.lunch[0] + ' at ' + hhmm(got) + ', asked for ' + hhmm(want));
+      }
+    }
+    // THE LAST CHAIR IS NEVER A GONDOLA. You stay up top with your skis on.
+    if (lifts.length && C.GONDOLA[lifts[lifts.length - 1].pid])
+      note.push('last chair is ' + M.liftName(lifts[lifts.length - 1].pid) + ', a gondola');
+    if (req.finishBy && plan.finish > mins(req.finishBy) + 1e-6)
+      bad.push('finishes ' + hhmm(plan.finish) + ', asked for ' + req.finishBy);
+    if (plan.rise > 60000) bad.push(Math.round(plan.rise) + ' ft, past his all-out ceiling');
+    // Name what was left out. A skier who asked for an area and silently did
+    // not get one of its lifts deserves to be told which, and why.
+    plan.rows.forEach(function (r) {
+      if (r.kind === 'dropped')
+        note.push('out of reach at this level, so left out: ' +
+                  r.lifts.map(function (p) { return M.liftName(p) + ' ' + M.num(p); }).join(', '));
+    });
+    return {bad: bad, note: note, ok: !bad.length};
+  }
+
+  root.SKOPE_PLANNER = {build: build, audit: audit, travel: travel, orders: orders,
+                        orderingGroups: orderingGroups, lapOptions: lapOptions,
+                        stretch: stretch, tidy: tidy, areaOf: areaOf};
+}(typeof window !== 'undefined' ? window : global));
