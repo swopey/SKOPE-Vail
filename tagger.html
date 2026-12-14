@@ -1,0 +1,225 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover"/>
+<title>SKOPE — Name the Catwalks</title>
+<link href="https://fonts.googleapis.com/css2?family=Montserrat:wght@400;600;700;800&display=swap" rel="stylesheet"/>
+<style>
+  :root{ --ink:#2E2A44; --nav:#EDEBF5; --accent:#CE8B71; --mut:rgba(46,42,68,.55);
+         --edge:rgba(104,92,166,.18); }
+  *{box-sizing:border-box;margin:0;padding:0;-webkit-tap-highlight-color:transparent}
+  html,body{height:100%;overflow:hidden}
+  body{font-family:'Montserrat',system-ui,sans-serif;color:var(--ink);background:var(--nav)}
+  #map{position:absolute;inset:0}
+  .bar{position:absolute;left:0;right:0;top:0;z-index:5;padding:calc(env(safe-area-inset-top) + 10px) 14px 10px;
+       background:rgba(237,235,245,.9);-webkit-backdrop-filter:blur(20px);backdrop-filter:blur(20px);
+       display:flex;align-items:center;gap:10px}
+  .bar b{font-size:13px;font-weight:800;letter-spacing:.1em;text-transform:uppercase}
+  .bar span{font-size:12px;font-weight:700;color:var(--mut);margin-left:auto}
+  .sheet{position:absolute;left:0;right:0;bottom:0;z-index:6;background:#fff;
+         border-radius:20px 20px 0 0;padding:14px 14px calc(env(safe-area-inset-bottom) + 12px);
+         box-shadow:0 -2px 24px rgba(45,42,69,.16);max-height:62%;display:flex;flex-direction:column}
+  .now{display:flex;align-items:baseline;gap:8px;margin-bottom:10px}
+  .now i{font-style:normal;font-size:16px;font-weight:800}
+  .now u{text-decoration:none;font-size:11px;font-weight:700;color:var(--mut);text-transform:uppercase;letter-spacing:.08em}
+  input{width:100%;height:42px;border-radius:100px;border:1px solid var(--edge);padding:0 16px;
+        font:600 16px 'Montserrat',sans-serif;color:var(--ink);background:none;margin-bottom:10px}
+  .list{flex:1;overflow-y:auto;-webkit-overflow-scrolling:touch;margin:0 -4px}
+  .opt{display:block;width:100%;text-align:left;border:0;background:none;padding:11px 10px;border-radius:12px;
+       font:700 14px 'Montserrat',sans-serif;color:var(--ink)}
+  .opt:active{background:rgba(206,139,113,.18)}
+  .opt em{font-style:normal;float:right;font-size:10px;font-weight:700;color:var(--mut);letter-spacing:.08em}
+  .acts{display:flex;gap:8px;margin-top:10px;flex-shrink:0}
+  .acts button{flex:1;height:44px;border-radius:100px;border:1px solid var(--edge);background:none;
+                font:800 12px 'Montserrat',sans-serif;letter-spacing:.06em;text-transform:uppercase;color:var(--ink)}
+  .acts button.go{background:var(--ink);color:#fff;border-color:var(--ink)}
+  .acts button.warn{color:#B4553F}
+  .msg{position:absolute;left:14px;right:14px;top:72px;z-index:7;background:rgba(46,42,68,.93);color:#fff;
+       border-radius:13px;padding:11px 14px;font:700 11.5px/1.4 'Montserrat',sans-serif}
+</style>
+</head>
+<body>
+<div id="map"></div>
+<div class="bar"><b>Name the catwalks</b><span id="count">—</span></div>
+<div id="msg" class="msg" style="display:none"></div>
+
+<div class="sheet">
+  <div class="now"><i id="curname">—</i><u id="curmeta"></u></div>
+  <input id="q" placeholder="Search your runs" autocomplete="off" autocorrect="off" spellcheck="false"/>
+  <div class="list" id="list"></div>
+  <div class="acts">
+    <button id="skip">Skip</button>
+    <button id="drop" class="warn">Not a run</button>
+    <button id="save" class="go">Download</button>
+  </div>
+</div>
+
+<script>
+(function(){
+  'use strict';
+  var KEY='skope-mapbox-token', SAVE='skope-tagger-edits';
+  function token(){
+    try{ var q=new URLSearchParams(location.search).get('token');
+      if(q){ localStorage.setItem(KEY,q); return q; }
+      return localStorage.getItem(KEY)||''; }catch(e){ return ''; }
+  }
+  function say(t){ var m=document.getElementById('msg');
+    if(!t){ m.style.display='none'; return; } m.style.display='block'; m.textContent=t; }
+
+  var gj=null, queue=[], at=0, map=null, NAMES=[], ROADS=[];
+  var edits={};
+  try{ edits=JSON.parse(localStorage.getItem(SAVE)||'{}'); }catch(e){ edits={}; }
+
+  function load(cb){
+    var tk=token();
+    if(!tk){ say('Open this page once with ?token=YOUR_TOKEN on the end.'); return; }
+    var css=document.createElement('link'); css.rel='stylesheet';
+    css.href='https://api.mapbox.com/mapbox-gl-js/v3.6.0/mapbox-gl.css';
+    document.head.appendChild(css);
+    var s=document.createElement('script');
+    s.src='https://api.mapbox.com/mapbox-gl-js/v3.6.0/mapbox-gl.js';
+    s.onload=function(){ window.mapboxgl.accessToken=tk; cb(); };
+    s.onerror=function(){ say('Could not load the map library.'); };
+    document.head.appendChild(s);
+  }
+
+  function build(){
+    map=new mapboxgl.Map({container:'map',style:'mapbox://styles/mapbox/light-v11',
+      center:[-106.356,39.6085],zoom:12.4,pitch:0,bearing:182,attributionControl:false});
+    map.on('load',function(){
+      try{
+        [['land','background-color','#EEECF7'],['landuse','fill-color','#EEECF7'],
+         ['national-park','fill-color','#EEECF7'],['water','fill-color','#C6CBE0'],
+         ['building','fill-color','#E3E0EF']].forEach(function(a){
+          if(map.getLayer(a[0])) map.setPaintProperty(a[0],a[1],a[2]); });
+        ['road-path-trail','road-path-cycleway-piste','road-path','road-steps','road-pedestrian',
+         'road-simple','bridge-simple','tunnel-simple','road-rail','waterway','land-structure-line'
+        ].forEach(function(id){ if(map.getLayer(id)) map.setLayoutProperty(id,'visibility','none'); });
+      }catch(e){}
+
+      fetch('vail-lines.geojson').then(function(r){ return r.json(); }).then(function(j){
+        gj=j;
+        /* a stable handle per piece, so the lit filter can name one exactly */
+        gj.features.forEach(function(f,i){ f.properties.fid=i; });
+        map.addSource('v',{type:'geojson',data:gj});
+        map.addLayer({id:'runs',type:'line',source:'v',
+          filter:['==',['get','k'],'run'],
+          layout:{'line-cap':'round','line-join':'round'},
+          paint:{'line-color':['match',['get','d'],'green','#3F9E62','blue','#3C7CD6',
+                   'black','#343047','dblack','#343047','#9A96A8'],
+                 'line-opacity':0.3,'line-width':2}});
+        map.addLayer({id:'lifts',type:'line',source:'v',
+          filter:['==',['get','k'],'lift'],
+          layout:{'line-cap':'round','line-join':'round'},
+          paint:{'line-color':'#CE8B71','line-opacity':0.75,'line-width':2.4}});
+        map.addLayer({id:'liftnum',type:'symbol',source:'v',
+          filter:['all',['==',['get','k'],'lift'],['!=',['get','num'],'']],
+          layout:{'symbol-placement':'line-center','text-field':['get','num'],'text-size':11.5,
+                  'text-font':['Montserrat ExtraBold','Arial Unicode MS Bold']},
+          paint:{'text-color':'#2E2A44','text-halo-color':'#FFF','text-halo-width':1.5,'text-halo-blur':1.4}});
+        map.addLayer({id:'lit-case',type:'line',source:'v',filter:['==',['get','fid'],-1],
+          layout:{'line-cap':'round','line-join':'round'},
+          paint:{'line-color':'#FFFFFF','line-width':13}});
+        map.addLayer({id:'lit',type:'line',source:'v',filter:['==',['get','fid'],-1],
+          layout:{'line-cap':'round','line-join':'round'},
+          paint:{'line-color':'#7A5CF0','line-width':6}});
+        makeQueue(); show();
+      }).catch(function(){ say('Could not load vail-lines.geojson.'); });
+    });
+  }
+
+  /* THE QUEUE: the pieces most likely to be wrong, worst first.
+     1. pieces with no name at all
+     2. pieces carrying a name that is not on his run list
+     3. every piece of a road or catwalk, because those are the ones that
+        OpenStreetMap chops into five and names three different things */
+  function makeQueue(){
+    var his={}; NAMES.forEach(function(n){ his[flat(n)]=1; });
+    var road={}; ROADS.forEach(function(n){ road[flat(n)]=1; });
+    var a=[],b=[],c=[];
+    gj.features.forEach(function(f,i){
+      var p=f.properties; if(p.k!=='run') return;
+      var n=p.n||'';
+      if(!n) a.push(i);
+      else if(!his[flat(n)]) b.push(i);
+      else if(road[flat(n)]) c.push(i);
+    });
+    queue=a.concat(b,c);
+  }
+  function flat(x){ return String(x||'').toLowerCase().replace(/[^a-z0-9]/g,''); }
+
+  function show(){
+    if(at>=queue.length){
+      document.getElementById('curname').textContent='All done';
+      document.getElementById('curmeta').textContent='';
+      document.getElementById('count').textContent=queue.length+' of '+queue.length;
+      return;
+    }
+    var i=queue[at], f=gj.features[i], p=f.properties;
+    document.getElementById('curname').textContent=edits[i]!==undefined ? (edits[i]||'(no name)') : (p.n||'(no name)');
+    document.getElementById('curmeta').textContent=(p.d||'')+' · '+f.geometry.coordinates.length+' pts';
+    document.getElementById('count').textContent=(at+1)+' of '+queue.length;
+    try{
+      map.setFilter('lit',['==',['get','fid'],i]);
+      map.setFilter('lit-case',['==',['get','fid'],i]);
+    }catch(e){}
+    var bb=[999,999,-999,-999];
+    f.geometry.coordinates.forEach(function(c){
+      if(c[0]<bb[0])bb[0]=c[0]; if(c[1]<bb[1])bb[1]=c[1];
+      if(c[0]>bb[2])bb[2]=c[0]; if(c[1]>bb[3])bb[3]=c[1]; });
+    map.fitBounds([[bb[0],bb[1]],[bb[2],bb[3]]],
+      {padding:{top:120,bottom:Math.round(innerHeight*0.62)+30,left:40,right:40},
+       maxZoom:15.4,bearing:182,duration:500});
+    document.getElementById('q').value='';
+    paint('');
+  }
+
+  function paint(q){
+    var qq=flat(q), out=[];
+    var pool=ROADS.concat(NAMES.filter(function(n){ return ROADS.indexOf(n)<0; }));
+    pool.forEach(function(n){
+      if(qq && flat(n).indexOf(qq)<0) return;
+      if(out.length>70) return;
+      out.push('<button class="opt" data-n="'+n.replace(/"/g,'&quot;')+'">'+n+
+               (ROADS.indexOf(n)>=0?'<em>road</em>':'')+'</button>');
+    });
+    document.getElementById('list').innerHTML=out.join('');
+  }
+
+  function setName(n){
+    var i=queue[at];
+    edits[i]=n;
+    gj.features[i].properties.n=n;
+    if(n==='') delete gj.features[i].properties.n;
+    try{ localStorage.setItem(SAVE,JSON.stringify(edits)); }catch(e){}
+    try{ map.getSource('v').setData(gj); }catch(e){}
+    at++; show();
+  }
+
+  document.getElementById('list').addEventListener('click',function(e){
+    var b=e.target.closest ? e.target.closest('.opt') : null;
+    if(b) setName(b.getAttribute('data-n'));
+  });
+  document.getElementById('q').addEventListener('input',function(){ paint(this.value); });
+  document.getElementById('skip').addEventListener('click',function(){ at++; show(); });
+  document.getElementById('drop').addEventListener('click',function(){ setName(''); });
+  document.getElementById('save').addEventListener('click',function(){
+    var out={type:'FeatureCollection',features:gj.features.map(function(f){
+      var p={}; Object.keys(f.properties).forEach(function(k){ if(k!=='fid') p[k]=f.properties[k]; });
+      return {type:'Feature',properties:p,geometry:f.geometry}; })};
+    var blob=new Blob([JSON.stringify(out)],{type:'application/geo+json'});
+    var a=document.createElement('a');
+    a.href=URL.createObjectURL(blob); a.download='vail-lines.geojson';
+    document.body.appendChild(a); a.click(); a.remove();
+    say('Saved. Send me that file and I will fold it in.');
+    setTimeout(function(){ say(''); },4000);
+  });
+
+  fetch('skope-runnames.json').then(function(r){ return r.json(); }).then(function(j){
+    NAMES=j.names||[]; ROADS=j.roads||[]; load(build);
+  }).catch(function(){ say('Could not load skope-runnames.json.'); });
+})();
+</script>
+</body>
+</html>
