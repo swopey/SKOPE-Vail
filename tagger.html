@@ -65,7 +65,7 @@
   /* Bump this whenever the file on the server is newer than anything saved on
      a phone. The old saved copy is then thrown away instead of overwriting
      work that has already been folded in. */
-  var STAMP='2026-12-15c';
+  var STAMP='2026-12-15d';
   try{ if(localStorage.getItem(STAMPK)!==STAMP){
     localStorage.removeItem(WORK); localStorage.removeItem(SPOT);
     localStorage.removeItem(SAVE); localStorage.setItem(STAMPK,STAMP);
@@ -213,8 +213,20 @@
     if(!f){ at++; return show(); }
     var p=f.properties;
     document.getElementById('curname').textContent=p.n||'(no name)';
+    /* Is this line a ski trail or a summer road? OpenStreetMap tags the two
+       differently, so every piece carries its nearest match of each kind.
+       Within about 25 m means it IS that thing. */
+    var t=p._t, src='';
+    if(t){
+      var trailD=t[1], roadD=t[3];
+      if(trailD<=25 && trailD<=roadD)      src=' · ski trail: '+t[0];
+      else if(roadD<=25 && roadD<trailD)   src=' · ⚠ THIS IS A ROAD: '+t[2];
+      else if(trailD<=60 && trailD<=roadD) src=' · near ski trail '+t[0]+' ('+trailD+'m)';
+      else if(roadD<=60)                   src=' · ⚠ near road '+t[2]+' ('+roadD+'m)';
+      else                                 src=' · hand drawn, not in OSM';
+    }
     document.getElementById('curmeta').textContent=
-      (p.__sus?'CHECK THIS ONE · ':'')+(p.d||'')+' · '+f.geometry.coordinates.length+' pts';
+      (p.__sus?'CHECK THIS ONE · ':'')+(p.d||'')+' · '+f.geometry.coordinates.length+' pts'+src;
     document.getElementById('count').textContent=(at+1)+' of '+queue.length;
     try{
       map.setFilter('lit',['==',['get','fid'],i]);
@@ -451,7 +463,7 @@
   document.getElementById('save').addEventListener('click',function(){
     var out={type:'FeatureCollection',features:gj.features.filter(function(f){
       return !f.properties.__drop; }).map(function(f){
-      var p={}; Object.keys(f.properties).forEach(function(k){ if(k!=='fid'&&k!=='__drop'&&k!=='__sus') p[k]=f.properties[k]; });
+      var p={}; Object.keys(f.properties).forEach(function(k){ if(k!=='fid'&&k!=='__drop'&&k!=='__sus'&&k!=='_t') p[k]=f.properties[k]; });
       return {type:'Feature',properties:p,geometry:f.geometry}; })};
     var blob=new Blob([JSON.stringify(out)],{type:'application/geo+json'});
     var a=document.createElement('a');
