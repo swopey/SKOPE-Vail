@@ -71,7 +71,7 @@
   /* Bump this whenever the file on the server is newer than anything saved on
      a phone. The old saved copy is then thrown away instead of overwriting
      work that has already been folded in. */
-  var STAMP='2026-12-15n';
+  var STAMP='2026-12-15o';
   document.addEventListener('DOMContentLoaded',function(){
     var b=document.getElementById('build'); if(b) b.textContent='BUILD '+STAMP.slice(-3).toUpperCase();
   });
@@ -99,21 +99,27 @@
     try{ h={g:JSON.stringify(gj), q:queue.slice(), at:at}; }catch(e){ return; }
     HIST.push(h);
     if(HIST.length>12) HIST.shift();
-    try{ localStorage.setItem(PREV,JSON.stringify(h)); }catch(e){}
+    try{ localStorage.setItem(PREV,JSON.stringify({s:STAMP,h:h})); }catch(e){}
   }
   function undo(){
     if(drawing){ endDraw(false); say('Drawing thrown away.');
                  setTimeout(function(){say('');},1800); return; }
     var h=HIST.pop();
     if(!h){                      /* page was refreshed: fall back to the saved step */
-      try{ h=JSON.parse(localStorage.getItem(PREV)||'null'); }catch(e){ h=null; }
+      try{
+        var raw=JSON.parse(localStorage.getItem(PREV)||'null');
+        h=(raw && raw.s===STAMP) ? raw.h : null;   /* a step from an older build is NOT ours */
+      }catch(e){ h=null; }
       try{ localStorage.removeItem(PREV); }catch(e){}
     }
     if(!h){ say('Nothing left to undo. Tap the line on the map to work on it again.');
             setTimeout(function(){say('');},3800); return; }
     try{ gj=JSON.parse(h.g); }catch(e){ return; }
-    queue=h.q; at=h.at;
     UID=0; gj.features.forEach(function(f){ if(f.properties.fid>UID) UID=f.properties.fid; });
+    /* keep only the pieces that still exist, else the screen locks on a ghost */
+    queue=(h.q||[]).filter(function(id){ return !!byFid(id); });
+    if(!queue.length) makeQueue();
+    at=Math.min(Math.max(h.at||0,0),queue.length);
     refresh(); show();
     try{ localStorage.setItem(SPOT,String(at)); }catch(e){}
     say('Undone.'); setTimeout(function(){say('');},1800);
@@ -251,8 +257,14 @@
       return;
     }
     try{ localStorage.setItem(SPOT,String(at)); }catch(e){}
+    while(at<queue.length && !byFid(queue[at])) at++;   /* skip pieces that are gone */
+    if(at>=queue.length){
+      document.getElementById('curname').textContent='All done';
+      document.getElementById('curmeta').textContent='tap any line on the map to work on it again';
+      document.getElementById('count').textContent=queue.length+' of '+queue.length;
+      return;
+    }
     var i=queue[at], f=byFid(i);
-    if(!f){ at++; return show(); }
     var p=f.properties;
     document.getElementById('curname').textContent=p.n||'(no name)';
     /* What OpenStreetMap calls this line, for reference only. Its own tag is
