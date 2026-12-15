@@ -1,4 +1,4 @@
-/* SKOPE map B18 */
+/* SKOPE map B19 */
 /*
   THE LIVE MAP. Faces the way you are going, zoomed in, with the dot and the
   line ahead of you, the way a maps app does.
@@ -252,15 +252,19 @@
       map.setPaintProperty('route-label', 'text-halo-color', on ? '#FFFFFF' : '#0E1117');
     };
     var host = document.getElementById('skmap');
-    if (host) { host.style.position = 'relative'; host.appendChild(b); }
+    /* DO NOT set position:relative here. #skmap is already position:absolute
+       with inset:0, so it already anchors children. Forcing relative killed
+       the inset and collapsed the map to zero height, which is what made the
+       whole thing black. */
+    if (host) { host.appendChild(b); }
 
     /* A BUILD STAMP, so a cached old file can never be mistaken for the new
-       one again. If this does not read B18, the browser is serving an old
+       one again. If this does not read B19, the browser is serving an old
        map.js and no amount of fixing here will show up. */
     if (host && !document.getElementById('skbuild')) {
       var v = document.createElement('div');
       v.id = 'skbuild';
-      v.textContent = 'B18';
+      v.textContent = 'B19';
       v.style.cssText = 'position:absolute;left:10px;bottom:10px;z-index:5;' +
         'font:700 9px/1 Montserrat,system-ui,sans-serif;letter-spacing:.14em;' +
         'color:#20242E;opacity:.45;pointer-events:none';
