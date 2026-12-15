@@ -41,7 +41,7 @@
 </head>
 <body>
 <div id="map"></div>
-<div class="bar"><b>Name the catwalks</b><span id="count">—</span><button id="reset" style="margin-left:10px;border:0;background:none;font:800 10px 'Montserrat',sans-serif;letter-spacing:.06em;text-transform:uppercase;color:#B4553F">Start over</button></div>
+<div class="bar"><b>Name the catwalks</b><span id="count">—</span><button id="sat" style="margin-left:10px;border:0;background:none;font:800 10px 'Montserrat',sans-serif;letter-spacing:.06em;text-transform:uppercase;color:#2E2A44">Satellite</button><button id="reset" style="margin-left:10px;border:0;background:none;font:800 10px 'Montserrat',sans-serif;letter-spacing:.06em;text-transform:uppercase;color:#B4553F">Start over</button></div>
 <div id="msg" class="msg" style="display:none"></div>
 
 <div class="sheet">
@@ -50,6 +50,7 @@
   <div class="list" id="list"></div>
   <div class="acts">
     <button id="paint">Paint</button>
+    <button id="draw">Draw</button>
     <button id="skip">Skip</button>
     <button id="drop" class="warn">Not a run</button>
     <button id="save" class="go">Download</button>
@@ -60,7 +61,15 @@
 (function(){
   'use strict';
   var KEY='skope-mapbox-token', SAVE='skope-tagger-edits';
-  var WORK='skope-tagger-work', SPOT='skope-tagger-spot';
+  var WORK='skope-tagger-work', SPOT='skope-tagger-spot', STAMPK='skope-tagger-stamp';
+  /* Bump this whenever the file on the server is newer than anything saved on
+     a phone. The old saved copy is then thrown away instead of overwriting
+     work that has already been folded in. */
+  var STAMP='2026-12-15b';
+  try{ if(localStorage.getItem(STAMPK)!==STAMP){
+    localStorage.removeItem(WORK); localStorage.removeItem(SPOT);
+    localStorage.removeItem(SAVE); localStorage.setItem(STAMPK,STAMP);
+  } }catch(e){}
   function token(){
     try{ var q=new URLSearchParams(location.search).get('token');
       if(q){ localStorage.setItem(KEY,q); return q; }
@@ -71,6 +80,7 @@
 
   var gj=null, queue=[], at=0, map=null, NAMES=[], ROADS=[], UID=0, splitting=false;
   var painting=false, lo=-1, hi=-1, resumed=false;
+  var drawing=false, pen=[], DIFF={};
   var edits={};
   try{ edits=JSON.parse(localStorage.getItem(SAVE)||'{}'); }catch(e){ edits={}; }
 
@@ -113,20 +123,9 @@
           gj=saved;
           UID=0; gj.features.forEach(function(f){ if(f.properties.fid>UID) UID=f.properties.fid; });
           resumed=true;
-        } else {
-          /* older runs only wrote the names down; take those if they are there */
-          var old=null;
-          try{ old=JSON.parse(localStorage.getItem(SAVE)||'null'); }catch(e){}
-          if(old&&old.length){
-            var by={}; old.forEach(function(r){ by[r[0]]=r; });
-            gj.features.forEach(function(f){
-              var r=by[f.properties.fid]; if(!r) return;
-              if(r[2]) f.properties.__drop=1;
-              else if(r[1]) f.properties.n=r[1]; else delete f.properties.n;
-            });
-            resumed=true;
-          }
         }
+
+
         map.addSource('v',{type:'geojson',data:gj});
         map.addLayer({id:'runs',type:'line',source:'v',
           filter:['all',['==',['get','k'],'run'],['!',['has','__drop']]],
@@ -139,7 +138,7 @@
           layout:{'line-cap':'round','line-join':'round'},
           paint:{'line-color':'#CE8B71','line-opacity':0.75,'line-width':2.4}});
         map.addLayer({id:'liftnum',type:'symbol',source:'v',
-          filter:['all',['==',['get','k'],'lift'],['!=',['get','num'],'']],
+          filter:['all',['==',['get','k'],'lift'],['has','num']],
           layout:{'symbol-placement':'line-center','text-field':['get','num'],'text-size':11.5,
                   'text-font':['Montserrat ExtraBold','Arial Unicode MS Bold']},
           paint:{'text-color':'#2E2A44','text-halo-color':'#FFF','text-halo-width':1.5,'text-halo-blur':1.4}});
@@ -149,11 +148,17 @@
         map.addLayer({id:'lit',type:'line',source:'v',filter:['==',['get','fid'],-1],
           layout:{'line-cap':'round','line-join':'round'},
           paint:{'line-color':'#7A5CF0','line-width':6}});
+
+        map.addSource('sat',{type:'raster',tileSize:256,
+          tiles:['https://api.mapbox.com/styles/v1/mapbox/satellite-v9/tiles/256/{z}/{x}/{y}@2x?access_token='+token()]});
+        map.addLayer({id:'sat',type:'raster',source:'sat',
+          layout:{visibility:'none'},paint:{'raster-opacity':1}},'runs');
+
         map.addSource('paint',{type:'geojson',data:{type:'FeatureCollection',features:[]}});
         map.addLayer({id:'paint',type:'line',source:'paint',
           layout:{'line-cap':'round','line-join':'round'},
           paint:{'line-color':'#F0B429','line-width':9,'line-opacity':0.95}});
-        map.on('mousedown',brush); map.on('mousemove',brush);
+        map.on('mousedown',brush); map.on('mousemove',brush); map.on('drag',brush);
         map.on('touchstart',brush); map.on('touchmove',brush);
         map.on('click',doSplit);
         makeQueue();
@@ -175,15 +180,16 @@
   function makeQueue(){
     var his={}; NAMES.forEach(function(n){ his[flat(n)]=1; });
     var road={}; ROADS.forEach(function(n){ road[flat(n)]=1; });
-    var a=[],b=[],c=[];
+    var s0=[],a=[],b=[],c=[];
     gj.features.forEach(function(f){
       var p=f.properties; if(p.k!=='run') return;
       var n=p.n||'';
-      if(!n) a.push(p.fid);
+      if(p.__sus) s0.push(p.fid);
+      else if(!n) a.push(p.fid);
       else if(!his[flat(n)]) b.push(p.fid);
       else if(road[flat(n)]) c.push(p.fid);
     });
-    queue=a.concat(b,c);
+    queue=s0.concat(a,b,c);
   }
   function flat(x){ return String(x||'').toLowerCase().replace(/[^a-z0-9]/g,''); }
 
@@ -207,7 +213,8 @@
     if(!f){ at++; return show(); }
     var p=f.properties;
     document.getElementById('curname').textContent=p.n||'(no name)';
-    document.getElementById('curmeta').textContent=(p.d||'')+' · '+f.geometry.coordinates.length+' pts';
+    document.getElementById('curmeta').textContent=
+      (p.__sus?'CHECK THIS ONE · ':'')+(p.d||'')+' · '+f.geometry.coordinates.length+' pts';
     document.getElementById('count').textContent=(at+1)+' of '+queue.length;
     try{
       map.setFilter('lit',['==',['get','fid'],i]);
@@ -226,6 +233,9 @@
 
   function paint(q){
     var qq=flat(q), out=[];
+    if(q && NAMES.indexOf(q)<0){
+      out.push('<button class="opt" data-n="'+q.replace(/"/g,'&quot;')+'">Use \u201c'+q+'\u201d<em>new</em></button>');
+    }
     var pool=ROADS.concat(NAMES.filter(function(n){ return ROADS.indexOf(n)<0; }));
     pool.forEach(function(n){
       if(qq && flat(n).indexOf(qq)<0) return;
@@ -238,10 +248,13 @@
 
   function setName(n){
     var f=byFid(queue[at]); if(!f){ at++; return show(); }
+    if(f.properties.k!=='run'){ at++; return show(); }   /* never touch a lift */
     if(lo>=0&&hi>lo&&n!==null&&n!==''){ return namePainted(f,n); }
     if(n===null){ f.properties.__drop=1; delete f.properties.n; }
     else if(n===''){ delete f.properties.n; }
-    else { f.properties.n=n; delete f.properties.__drop; }
+    else { f.properties.n=n; delete f.properties.__drop;
+           if(DIFF[n]) f.properties.d=DIFF[n]; }
+    delete f.properties.__sus;
     refresh(); at++; show();
   }
 
@@ -251,6 +264,7 @@
     var a=cs.slice(0,lo+1), mid=cs.slice(lo,hi+1), b=cs.slice(hi);
     var pos=gj.features.indexOf(f), add=[];
     f.geometry.coordinates=mid; f.properties.n=n; delete f.properties.__drop;
+    if(DIFF[n]) f.properties.d=DIFF[n];
     function piece(co){
       var nf={type:'Feature',properties:{k:'run',d:f.properties.d,fid:++UID},
               geometry:{type:'LineString',coordinates:co}};
@@ -304,6 +318,17 @@
     var b=e.target.closest ? e.target.closest('.opt') : null;
     if(b) setName(b.getAttribute('data-n'));
   });
+  document.getElementById('sat').addEventListener('click',function(){
+    var on=map.getLayoutProperty('sat','visibility')==='visible';
+    map.setLayoutProperty('sat','visibility',on?'none':'visible');
+    this.style.color=on?'#2E2A44':'#CE8B71';
+    /* over photography the faint lines vanish, so lift them while it is on */
+    try{
+      map.setPaintProperty('runs','line-opacity',on?0.3:0.95);
+      map.setPaintProperty('runs','line-width',on?2:2.6);
+    }catch(e){}
+  });
+
   document.getElementById('reset').addEventListener('click',function(){
     if(!confirm('Throw away every name you have set and start from the beginning?')) return;
     try{ localStorage.removeItem(WORK); localStorage.removeItem(SPOT); localStorage.removeItem(SAVE); }catch(e){}
@@ -316,6 +341,15 @@
      Road (top)". Drag a finger down the purple line and the stretch you
      cover goes bright; then tap the name and only that stretch takes it.
      The rest of the piece comes back round to be named on its own. */
+  document.getElementById('draw').addEventListener('click',function(){
+    if(drawing){ endDraw(true); return; }
+    if(painting) endPaint();
+    drawing=true; pen=[];
+    try{ map.dragPan.disable(); map.touchZoomRotate.disable(); }catch(e){}
+    this.textContent='Done';
+    say('Trace the run with your finger, then tap Done.');
+  });
+
   document.getElementById('paint').addEventListener('click',function(){
     if(painting){ endPaint(); return; }
     painting=true; lo=-1; hi=-1;
@@ -342,7 +376,43 @@
     return best;
   }
 
+  /* A RUN THE MAP NEVER HAD. OpenStreetMap is missing whole lines, so
+     rather than send him off to draw on a screenshot, he traces it here
+     with a finger and names it like any other piece. */
+  function penMove(e){
+    if(!drawing) return;
+    var p=[e.lngLat.lng,e.lngLat.lat];
+    if(pen.length){
+      var q=map.project(pen[pen.length-1]);
+      if((q.x-e.point.x)*(q.x-e.point.x)+(q.y-e.point.y)*(q.y-e.point.y) < 36) return;
+    }
+    pen.push(p);
+    try{ map.getSource('paint').setData({type:'FeatureCollection',features: pen.length>1 ?
+      [{type:'Feature',properties:{},geometry:{type:'LineString',coordinates:pen}}] : []}); }catch(x){}
+  }
+
+  function endDraw(keep){
+    var b=document.getElementById('draw'); if(b) b.textContent='Draw';
+    try{ map.dragPan.enable(); map.touchZoomRotate.enable(); }catch(e){}
+    if(keep && pen.length>2){
+      var nf={type:'Feature',properties:{k:'run',d:'blue',fid:++UID},
+              geometry:{type:'LineString',coordinates:pen.slice()}};
+      gj.features.push(nf);
+      queue.splice(at,0,nf.properties.fid);
+      drawing=false; pen=[];
+      try{ map.getSource('paint').setData({type:'FeatureCollection',features:[]}); }catch(e){}
+      refresh(); show();
+      say('Drawn. Now give it a name.');
+      setTimeout(function(){ say(''); },2800);
+      return;
+    }
+    drawing=false; pen=[];
+    try{ map.getSource('paint').setData({type:'FeatureCollection',features:[]}); }catch(e){}
+    say('');
+  }
+
   function brush(e){
+    if(drawing){ penMove(e); return; }
     if(!painting) return;
     var k=nearestVertex(e.point);
     if(k<0) return;
@@ -362,7 +432,7 @@
   document.getElementById('save').addEventListener('click',function(){
     var out={type:'FeatureCollection',features:gj.features.filter(function(f){
       return !f.properties.__drop; }).map(function(f){
-      var p={}; Object.keys(f.properties).forEach(function(k){ if(k!=='fid'&&k!=='__drop') p[k]=f.properties[k]; });
+      var p={}; Object.keys(f.properties).forEach(function(k){ if(k!=='fid'&&k!=='__drop'&&k!=='__sus') p[k]=f.properties[k]; });
       return {type:'Feature',properties:p,geometry:f.geometry}; })};
     var blob=new Blob([JSON.stringify(out)],{type:'application/geo+json'});
     var a=document.createElement('a');
@@ -373,7 +443,7 @@
   });
 
   fetch('skope-runnames.json').then(function(r){ return r.json(); }).then(function(j){
-    NAMES=j.names||[]; ROADS=j.roads||[]; load(build);
+    NAMES=j.names||[]; ROADS=j.roads||[]; DIFF=j.diff||{}; load(build);
   }).catch(function(){ say('Could not load skope-runnames.json.'); });
 })();
 </script>
