@@ -365,7 +365,10 @@
                             season: req.season || 'late',
                             closedLifts: req.closedLifts || [],
                             closedRuns: req.closedRuns || [],
-                            openOnly: req.openOnly || null});
+                            openOnly: req.openOnly || null,
+                            liveWaits: req.liveWaits || null,
+                            liveHours: req.liveHours || null,
+                            liveAt: (typeof req.liveAt === 'number') ? req.liveAt : null});
     var t0 = mins(req.startTime || '08:30');
     var start = C.place(req.start), finish = C.place(req.finish || req.start);
     var pins = {lunch: null, lunchMin: req.lunchMin || 40};

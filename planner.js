@@ -127,6 +127,12 @@
         keysFor(r).concat([r]).forEach(function (k) { this.openOnly[k] = 1; }, this);
       }, this);
     }
+    // LIVE LAYER. All optional. Absent, the planner behaves exactly as before.
+    // liveWaits: {pod: minutes} measured now. liveHours: {pod:{openMin,closeMin}}
+    // from today's actual posted hours. liveAt: the snapshot's local clock.
+    this.liveWaits = opt.liveWaits || null;
+    this.liveHours = opt.liveHours || null;
+    this.liveAt = (typeof opt.liveAt === 'number') ? opt.liveAt : null;
     this.cache = {};
     this.build();
   }
@@ -168,13 +174,27 @@
   Mountain.prototype.rideMin = function (p) { return this.pod(p).ride || 5; };
   Mountain.prototype.topOf = function (p) { return D.tops[p]; };
   Mountain.prototype.opens = function (p) {
+    var lh = this.liveHours && this.liveHours[p];
+    if (lh && typeof lh.openMin === 'number') return lh.openMin;
     return D.ops.blue_sky_lock.indexOf(p) >= 0 ? this.openBS : this.openMtn;
   };
   Mountain.prototype.closes = function (p) {
+    var lh = this.liveHours && this.liveHours[p];
+    if (lh && typeof lh.closeMin === 'number') return lh.closeMin;
     var tbl = D.ops.close[this.season];
     return mins(tbl[p] || (this.season === 'late' ? '16:00' : '15:30'));
   };
   Mountain.prototype.queue = function (p, t) {
+    // A measured line beats a modelled one, but only near the time it was
+    // measured. A 9am reading says nothing useful about a 2pm ride, so past
+    // that window his daypart model takes back over.
+    if (this.liveWaits && this.liveAt !== null &&
+        typeof this.liveWaits[p] === 'number' &&
+        t >= this.liveAt - 20 && t <= this.liveAt + 90) {
+      var lq = this.liveWaits[p];
+      if (this.powder && D.ops.powder_spike.indexOf(p) >= 0) lq = Math.round(lq * 1.8 + 3);
+      return lq;
+    }
     var r = D.ops.queue_min[p];
     if (!r) return 0;
     var pair = r[daypart(t)], q = (pair[0] + pair[1]) / 2;

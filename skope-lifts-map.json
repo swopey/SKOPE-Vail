@@ -1,0 +1,48 @@
+{
+ "_meta": {
+  "source": "jacobschulman/ski-run-scraper, data/vail/lifts/index.json",
+  "base": "https://raw.githubusercontent.com/jacobschulman/ski-run-scraper/main/data/vail/lifts/index.json",
+  "updates": "every 5 minutes during operating hours",
+  "cors": "allow-origin *",
+  "resort": "vail"
+ },
+ "pod": {
+  "p38": "Earl's Express #38",
+  "p39": "Pete's Express #39",
+  "p37": "Skyline Express #37",
+  "p21": "Orient Express #21",
+  "p36": "Tea Cup Express #36",
+  "p24": "Wapiti Platter #24",
+  "p7": "Game Creek Express #7",
+  "p10": "Highline Express #10",
+  "p6": "Riva Bahn Express #6",
+  "p12": "Gopher Hill #12",
+  "p16": "Golden Peak T-Bar",
+  "p25": "Elvis Bahn #25",
+  "p29": "Rip's Ride Carpet #29",
+  "p19": "Eagle Bahn Gondola #19",
+  "p2": "Avanti Express #2",
+  "p8": "Born Free Express #8",
+  "p26": "Pride Express #26",
+  "p20": "Cascade Village #20",
+  "p15": "Little Eagle #15",
+  "p27": "Black Forest #27",
+  "p28": "Adventure Ridge Tubing #28",
+  "p18": "Lightning Coyote #18",
+  "p35": "Thunder Cat Carpet #35",
+  "p4": "Mountaintop Express #4",
+  "p3": "Wildwood Express #3",
+  "p22": "Mongolia Platter #22",
+  "p11": "Northwoods Express #11",
+  "p14": "Sourdough Express #14",
+  "p17": "Sun Down Express #17",
+  "p5": "High Noon Express #5",
+  "p9": "Sun Up Express #9",
+  "p1": "Gondola One",
+  "p6m": "Riva Bahn Express #6"
+ },
+ "unmapped": [
+  "Patty Bahn",
+  "Lionshead Magic Carpet #34"
+ ]
+}
