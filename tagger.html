@@ -41,7 +41,7 @@
 </head>
 <body>
 <div id="map"></div>
-<div class="bar"><b>Name the catwalks</b><span id="count">—</span></div>
+<div class="bar"><b>Name the catwalks</b><span id="count">—</span><button id="reset" style="margin-left:10px;border:0;background:none;font:800 10px 'Montserrat',sans-serif;letter-spacing:.06em;text-transform:uppercase;color:#B4553F">Start over</button></div>
 <div id="msg" class="msg" style="display:none"></div>
 
 <div class="sheet">
@@ -60,6 +60,7 @@
 (function(){
   'use strict';
   var KEY='skope-mapbox-token', SAVE='skope-tagger-edits';
+  var WORK='skope-tagger-work', SPOT='skope-tagger-spot';
   function token(){
     try{ var q=new URLSearchParams(location.search).get('token');
       if(q){ localStorage.setItem(KEY,q); return q; }
@@ -69,7 +70,7 @@
     if(!t){ m.style.display='none'; return; } m.style.display='block'; m.textContent=t; }
 
   var gj=null, queue=[], at=0, map=null, NAMES=[], ROADS=[], UID=0, splitting=false;
-  var painting=false, lo=-1, hi=-1;
+  var painting=false, lo=-1, hi=-1, resumed=false;
   var edits={};
   try{ edits=JSON.parse(localStorage.getItem(SAVE)||'{}'); }catch(e){ edits={}; }
 
@@ -104,6 +105,28 @@
         gj=j;
         /* a stable handle per piece, so the lit filter can name one exactly */
         gj.features.forEach(function(f){ f.properties.fid=++UID; });
+
+        /* pick up where he left off */
+        var saved=null;
+        try{ saved=JSON.parse(localStorage.getItem(WORK)||'null'); }catch(e){}
+        if(saved&&saved.features&&saved.features.length){
+          gj=saved;
+          UID=0; gj.features.forEach(function(f){ if(f.properties.fid>UID) UID=f.properties.fid; });
+          resumed=true;
+        } else {
+          /* older runs only wrote the names down; take those if they are there */
+          var old=null;
+          try{ old=JSON.parse(localStorage.getItem(SAVE)||'null'); }catch(e){}
+          if(old&&old.length){
+            var by={}; old.forEach(function(r){ by[r[0]]=r; });
+            gj.features.forEach(function(f){
+              var r=by[f.properties.fid]; if(!r) return;
+              if(r[2]) f.properties.__drop=1;
+              else if(r[1]) f.properties.n=r[1]; else delete f.properties.n;
+            });
+            resumed=true;
+          }
+        }
         map.addSource('v',{type:'geojson',data:gj});
         map.addLayer({id:'runs',type:'line',source:'v',
           filter:['all',['==',['get','k'],'run'],['!',['has','__drop']]],
@@ -133,7 +156,13 @@
         map.on('mousedown',brush); map.on('mousemove',brush);
         map.on('touchstart',brush); map.on('touchmove',brush);
         map.on('click',doSplit);
-        makeQueue(); show();
+        makeQueue();
+        var spot=0;
+        try{ spot=parseInt(localStorage.getItem(SPOT)||'0',10)||0; }catch(e){}
+        at=Math.min(Math.max(spot,0),queue.length);
+        show();
+        if(resumed) { say('Picked up where you left off, piece '+(at+1)+'.');
+                      setTimeout(function(){ say(''); },3200); }
       }).catch(function(){ say('Could not load vail-lines.geojson.'); });
     });
   }
@@ -173,6 +202,7 @@
       document.getElementById('count').textContent=queue.length+' of '+queue.length;
       return;
     }
+    try{ localStorage.setItem(SPOT,String(at)); }catch(e){}
     var i=queue[at], f=byFid(i);
     if(!f){ at++; return show(); }
     var p=f.properties;
@@ -233,12 +263,15 @@
     refresh(); at++; show();
   }
 
+  /* KEEP THE WHOLE JOB, NOT A LIST OF NAMES. He closed the tab and lost an
+     hour, because only the names were being written down and nothing put
+     them back on load. Now the entire working file is saved after every
+     decision, splits and all, and read straight back when the page opens. */
   function refresh(){
     try{ map.getSource('v').setData(gj); }catch(e){}
-    try{ localStorage.setItem(SAVE,JSON.stringify(
-      gj.features.filter(function(f){return f.properties.k==='run';})
-                 .map(function(f){return [f.properties.fid,f.properties.n||'',f.properties.__drop?1:0];})
-    )); }catch(e){}
+    try{
+      localStorage.setItem(WORK,JSON.stringify(gj));
+    }catch(e){}
   }
 
   /* A PIECE THAT IS TWO RUNS. OpenStreetMap runs one line through what he
@@ -270,6 +303,11 @@
   document.getElementById('list').addEventListener('click',function(e){
     var b=e.target.closest ? e.target.closest('.opt') : null;
     if(b) setName(b.getAttribute('data-n'));
+  });
+  document.getElementById('reset').addEventListener('click',function(){
+    if(!confirm('Throw away every name you have set and start from the beginning?')) return;
+    try{ localStorage.removeItem(WORK); localStorage.removeItem(SPOT); localStorage.removeItem(SAVE); }catch(e){}
+    location.reload();
   });
   document.getElementById('q').addEventListener('input',function(){ paint(this.value); });
   document.getElementById('skip').addEventListener('click',function(){ at++; show(); });
