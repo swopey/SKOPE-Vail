@@ -31,6 +31,12 @@
   .opt:active{background:rgba(206,139,113,.18)}
   .opt em{font-style:normal;float:right;font-size:10px;font-weight:700;color:var(--mut);letter-spacing:.08em}
   .acts{display:flex;gap:8px;margin-top:10px;flex-shrink:0}
+  /* Tracing needs the map, not the name list. */
+  body.tracing .sheet{max-height:none;height:auto}
+  body.tracing .list,
+  body.tracing #q,
+  body.tracing .now{display:none}
+  body.tracing .acts{margin-top:0}
   .acts button{flex:1;height:44px;padding:0 2px;border-radius:100px;border:1px solid var(--edge);background:none;
                 font:800 11px 'Montserrat',sans-serif;letter-spacing:.04em;text-transform:uppercase;color:var(--ink)}
   .acts button.go{background:var(--ink);color:#fff;border-color:var(--ink)}
@@ -41,7 +47,7 @@
 </head>
 <body>
 <div id="map"></div>
-<div class="bar"><b>Name the catwalks</b><span id="build" style="font:800 9px 'Montserrat',sans-serif;opacity:.45;margin-left:8px"></span><span id="count">—</span><button id="sat" style="margin-left:10px;border:0;background:none;font:800 10px 'Montserrat',sans-serif;letter-spacing:.06em;text-transform:uppercase;color:#2E2A44">Satellite</button><button id="reset" style="margin-left:10px;border:0;background:none;font:800 10px 'Montserrat',sans-serif;letter-spacing:.06em;text-transform:uppercase;color:#B4553F">Start over</button></div>
+<div class="bar"><b>Name the catwalks</b><span id="build" style="font:800 9px 'Montserrat',sans-serif;opacity:.45;margin-left:8px"></span><span id="count">—</span><button id="sat" style="margin-left:10px;border:0;background:none;font:800 10px 'Montserrat',sans-serif;letter-spacing:.06em;text-transform:uppercase;color:#2E2A44">Satellite</button><button id="undo" style="margin-left:10px;border:0;background:none;font:800 10px 'Montserrat',sans-serif;letter-spacing:.06em;text-transform:uppercase;color:#2E2A44">Undo</button><button id="reset" style="margin-left:10px;border:0;background:none;font:800 10px 'Montserrat',sans-serif;letter-spacing:.06em;text-transform:uppercase;color:#B4553F">Start over</button></div>
 <div id="msg" class="msg" style="display:none"></div>
 
 <div class="sheet">
@@ -65,7 +71,7 @@
   /* Bump this whenever the file on the server is newer than anything saved on
      a phone. The old saved copy is then thrown away instead of overwriting
      work that has already been folded in. */
-  var STAMP='2026-12-15e';
+  var STAMP='2026-12-15k';
   document.addEventListener('DOMContentLoaded',function(){
     var b=document.getElementById('build'); if(b) b.textContent='BUILD '+STAMP.slice(-3).toUpperCase();
   });
@@ -84,6 +90,25 @@
   var gj=null, queue=[], at=0, map=null, NAMES=[], ROADS=[], UID=0, splitting=false;
   var painting=false, lo=-1, hi=-1, resumed=false;
   var drawing=false, pen=[], DIFF={};
+  /* UNDO. Every action that changes the map snapshots it first, so a drawing
+     you did not mean, a wrong name or a wrong Not-a-run can all be taken back. */
+  var HIST=[];
+  function snap(){
+    try{ HIST.push({g:JSON.stringify(gj), q:queue.slice(), at:at}); }catch(e){ return; }
+    if(HIST.length>12) HIST.shift();
+  }
+  function undo(){
+    if(drawing){ endDraw(false); say('Drawing thrown away.');
+                 setTimeout(function(){say('');},1800); return; }
+    var h=HIST.pop();
+    if(!h){ say('Nothing to undo.'); setTimeout(function(){say('');},1800); return; }
+    try{ gj=JSON.parse(h.g); }catch(e){ return; }
+    queue=h.q; at=h.at;
+    UID=0; gj.features.forEach(function(f){ if(f.properties.fid>UID) UID=f.properties.fid; });
+    refresh(); show();
+    try{ localStorage.setItem(SPOT,String(at)); }catch(e){}
+    say('Undone.'); setTimeout(function(){say('');},1800);
+  }
   var edits={};
   try{ edits=JSON.parse(localStorage.getItem(SAVE)||'{}'); }catch(e){ edits={}; }
 
@@ -186,6 +211,10 @@
     var s0=[],a=[],b=[],c=[];
     gj.features.forEach(function(f){
       var p=f.properties; if(p.k!=='run') return;
+      /* ONCE YOU HAVE SIGNED OFF A PIECE IT NEVER COMES BACK. The old queue
+         re-asked every road piece on every visit, which meant doing the same
+         work again after each upload. _ok rides along in the exported file. */
+      if(p._ok) return;
       var n=p.n||'';
       if(p.__sus) s0.push(p.fid);
       else if(!n) a.push(p.fid);
@@ -216,20 +245,25 @@
     if(!f){ at++; return show(); }
     var p=f.properties;
     document.getElementById('curname').textContent=p.n||'(no name)';
-    /* Is this line a ski trail or a summer road? OpenStreetMap tags the two
-       differently, so every piece carries its nearest match of each kind.
-       Within about 25 m means it IS that thing. */
+    /* What OpenStreetMap calls this line, for reference only. Its own tag is
+       NOT trustworthy: some service roads up here are tagged as ski pistes. */
     var t=p._t, src='';
     if(t){
       var trailD=t[1], roadD=t[3];
-      if(trailD<=25 && trailD<=roadD)      src=' · ski trail: '+t[0];
-      else if(roadD<=25 && roadD<trailD)   src=' · ⚠ THIS IS A ROAD: '+t[2];
-      else if(trailD<=60 && trailD<=roadD) src=' · near ski trail '+t[0]+' ('+trailD+'m)';
-      else if(roadD<=60)                   src=' · ⚠ near road '+t[2]+' ('+roadD+'m)';
-      else                                 src=' · hand drawn, not in OSM';
+      if(trailD<=25 && trailD<=roadD)      src=' · '+t[0];
+      else if(roadD<=25 && roadD<trailD)   src=' · road: '+t[2];
+      else if(trailD<=60 && trailD<=roadD) src=' · near '+t[0]+' ('+trailD+'m)';
+      else if(roadD<=60)                   src=' · near road '+t[2]+' ('+roadD+'m)';
+      else                                 src=' · hand drawn';
     }
-    document.getElementById('curmeta').textContent=
-      (p.__sus?'CHECK THIS ONE · ':'')+(p.d||'')+' · '+f.geometry.coordinates.length+' pts'+src;
+    /* The test that actually works. A service road climbs away and switchbacks
+       home, so a chunk of its length runs back the way it came. A ski line
+       never does that: you only go one way down the hill. */
+    var warn = (p._b>=12) ? ' ⚠ SWITCHBACK ROAD, doubles back '+p._b+'%' : '';
+    var el=document.getElementById('curmeta');
+    el.textContent=(p.__sus?'CHECK THIS ONE · ':'')+(p.d||'')+' · '+
+      f.geometry.coordinates.length+' pts'+src+warn;
+    el.style.color = warn ? '#B4553F' : '';
     document.getElementById('count').textContent=(at+1)+' of '+queue.length;
     try{
       map.setFilter('lit',['==',['get','fid'],i]);
@@ -283,12 +317,14 @@
   function setName(n){
     var f=byFid(queue[at]); if(!f){ at++; return show(); }
     if(f.properties.k!=='run'){ at++; return show(); }   /* never touch a lift */
+    snap();
     if(lo>=0&&hi>lo&&n!==null&&n!==''){ return namePainted(f,n); }
     if(n===null){ f.properties.__drop=1; delete f.properties.n; }
     else if(n===''){ delete f.properties.n; }
     else { f.properties.n=n; delete f.properties.__drop;
            if(DIFF[n]) f.properties.d=DIFF[n]; }
     delete f.properties.__sus;
+    f.properties._ok=1;
     refresh(); at++; show();
   }
 
@@ -369,24 +405,30 @@
     location.reload();
   });
   document.getElementById('q').addEventListener('input',function(){ paint(this.value); });
-  document.getElementById('skip').addEventListener('click',function(){ at++; show(); });
+  document.getElementById('skip').addEventListener('click',function(){
+    var sf=byFid(queue[at]); if(sf){ snap(); sf.properties._ok=1; refresh(); } at++; show(); });
   document.getElementById('drop').addEventListener('click',function(){ setName(null); });
   /* PAINT. He wanted to colour along the piece and say "that part is Skid
      Road (top)". Drag a finger down the purple line and the stretch you
      cover goes bright; then tap the name and only that stretch takes it.
      The rest of the piece comes back round to be named on its own. */
+  document.getElementById('undo').addEventListener('click',undo);
+
   document.getElementById('draw').addEventListener('click',function(){
     if(drawing){ endDraw(true); return; }
     if(painting) endPaint();
     drawing=true; pen=[];
+    document.body.classList.add('tracing');
     try{ map.dragPan.disable(); map.touchZoomRotate.disable(); }catch(e){}
     this.textContent='Done';
-    say('Trace the run with your finger, then tap Done.');
+    var u=document.getElementById('undo'); if(u) u.textContent='Cancel';
+    say('Trace the run with your finger, then tap Done. Cancel throws it away.');
   });
 
   document.getElementById('paint').addEventListener('click',function(){
     if(painting){ endPaint(); return; }
     painting=true; lo=-1; hi=-1;
+    document.body.classList.add('tracing');
     try{ map.dragPan.disable(); map.touchZoomRotate.disable(); }catch(e){}
     this.textContent='Done';
     say('Drag your finger along the part you are naming.');
@@ -394,6 +436,7 @@
 
   function endPaint(){
     painting=false;
+    document.body.classList.remove('tracing');
     try{ map.dragPan.enable(); map.touchZoomRotate.enable(); }catch(e){}
     var b=document.getElementById('paint'); if(b) b.textContent='Paint';
     say('');
@@ -426,9 +469,12 @@
   }
 
   function endDraw(keep){
+    document.body.classList.remove('tracing');
     var b=document.getElementById('draw'); if(b) b.textContent='Draw';
+    var u=document.getElementById('undo'); if(u) u.textContent='Undo';
     try{ map.dragPan.enable(); map.touchZoomRotate.enable(); }catch(e){}
     if(keep && pen.length>2){
+      snap();
       var nf={type:'Feature',properties:{k:'run',d:'blue',fid:++UID},
               geometry:{type:'LineString',coordinates:pen.slice()}};
       gj.features.push(nf);
@@ -466,7 +512,7 @@
   document.getElementById('save').addEventListener('click',function(){
     var out={type:'FeatureCollection',features:gj.features.filter(function(f){
       return !f.properties.__drop; }).map(function(f){
-      var p={}; Object.keys(f.properties).forEach(function(k){ if(k!=='fid'&&k!=='__drop'&&k!=='__sus'&&k!=='_t') p[k]=f.properties[k]; });
+      var p={}; Object.keys(f.properties).forEach(function(k){ if(k!=='fid'&&k!=='__drop'&&k!=='__sus'&&k!=='_t'&&k!=='_b') p[k]=f.properties[k]; });
       return {type:'Feature',properties:p,geometry:f.geometry}; })};
     var blob=new Blob([JSON.stringify(out)],{type:'application/geo+json'});
     var a=document.createElement('a');
