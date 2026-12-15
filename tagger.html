@@ -41,6 +41,7 @@
                 font:800 11px 'Montserrat',sans-serif;letter-spacing:.04em;text-transform:uppercase;color:var(--ink)}
   .acts button.go{background:var(--ink);color:#fff;border-color:var(--ink)}
   .acts button.warn{color:#B4553F}
+  .acts button.ok{flex:1.7;background:#1B8A4B;color:#fff;border-color:#1B8A4B;font-weight:700}
   .msg{position:absolute;left:14px;right:14px;top:72px;z-index:7;background:rgba(46,42,68,.93);color:#fff;
        border-radius:13px;padding:11px 14px;font:700 11.5px/1.4 'Montserrat',sans-serif}
 </style>
@@ -57,7 +58,7 @@
   <div class="acts">
     <button id="paint">Paint</button>
     <button id="draw">Draw</button>
-    <button id="skip">Skip</button>
+    <button id="skip" class="ok">Approve ✓</button>
     <button id="drop" class="warn">Not a run</button>
     <button id="save" class="go">Download</button>
   </div>
@@ -71,7 +72,7 @@
   /* Bump this whenever the file on the server is newer than anything saved on
      a phone. The old saved copy is then thrown away instead of overwriting
      work that has already been folded in. */
-  var STAMP='2026-12-15u';
+  var STAMP='2026-12-15w';
   document.addEventListener('DOMContentLoaded',function(){
     var b=document.getElementById('build'); if(b) b.textContent='BUILD '+STAMP.slice(-3).toUpperCase();
   });
@@ -224,7 +225,7 @@
   function makeQueue(){
     var his={}; NAMES.forEach(function(n){ his[flat(n)]=1; });
     var road={}; ROADS.forEach(function(n){ road[flat(n)]=1; });
-    var s0=[],a=[],b=[],c=[];
+    var s0=[],a=[],b=[],c=[],d=[];
     gj.features.forEach(function(f){
       var p=f.properties; if(p.k!=='run') return;
       /* ONCE YOU HAVE SIGNED OFF A PIECE IT NEVER COMES BACK. The old queue
@@ -236,8 +237,9 @@
       else if(!n) a.push(p.fid);
       else if(!his[flat(n)]) b.push(p.fid);
       else if(road[flat(n)]) c.push(p.fid);
+      else d.push(p.fid);                 /* everything else, so nothing is skipped */
     });
-    queue=s0.concat(a,b,c);
+    queue=s0.concat(a,b,c,d);
   }
   function flat(x){ return String(x||'').toLowerCase().replace(/[^a-z0-9]/g,''); }
 
