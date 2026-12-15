@@ -208,11 +208,46 @@
   // ── take over the composer ────────────────────────────────────────────
   // His field was a demo that typed one canned sentence. Same field, same look,
   // now a real one you can type anything into.
+  /* THE PROMPT HAS TO BEHAVE LIKE A PROMPT. His rotating line was written into
+     the field as real text, so tapping in left it there to be deleted by hand,
+     and anything not deleted got sent as the request. It now lives on the
+     element as data-ph and is drawn by CSS, which means there is nothing to
+     delete and nothing to send. */
+  function isPrompt(t, f) {
+    t = (t || '').trim();
+    if (!t || t === 'Reply to SKOPE') return true;
+    /* the line we are currently showing as the placeholder is never input */
+    if (f && t === (f.getAttribute('data-ph') || '').trim()) return true;
+    try {
+      return (window.PROMPTS || []).indexOf(t) >= 0;
+    } catch (e) { return false; }
+  }
+  function phCss() {
+    if (document.getElementById('skope-ph-css')) return;
+    var st = document.createElement('style');
+    st.id = 'skope-ph-css';
+    st.textContent = '#fld:empty:before{content:attr(data-ph);opacity:.42;pointer-events:none}';
+    document.head.appendChild(st);
+  }
+  function toPlaceholder(f) {
+    var t = (f.textContent || '').trim();
+    if (!isPrompt(t, f)) return;
+    if (t) f.setAttribute('data-ph', t);
+    else if (!f.getAttribute('data-ph')) f.setAttribute('data-ph', 'Type to SKOPE your day');
+    if (f.textContent !== '') f.textContent = '';
+  }
+
   function wire() {
     var f = document.getElementById('fld');
     if (!f) return;
     f.setAttribute('contenteditable', 'true');
     f.removeAttribute('onclick');
+    phCss();
+    toPlaceholder(f);
+    /* if anything else on the page writes a prompt back in, catch it the
+       moment he taps rather than making him clear it */
+    f.addEventListener('focus', function () { toPlaceholder(f); });
+    f.addEventListener('blur', function () { toPlaceholder(f); });
     f.addEventListener('keydown', function (e) {
       if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); go(); }
     });
@@ -228,9 +263,10 @@
   function go() {
     var f = document.getElementById('fld');
     var text = (f.textContent || '').trim();
-    if (!text || !READY) return;
+    if (!text || !READY || isPrompt(text, f)) return;
     f.textContent = '';
     f.className = '';
+    f.setAttribute('data-ph', 'Reply to SKOPE');
 
     var slate = document.getElementById('slate');
     if (slate) slate.style.display = 'none';
