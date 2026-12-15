@@ -65,7 +65,7 @@
   /* Bump this whenever the file on the server is newer than anything saved on
      a phone. The old saved copy is then thrown away instead of overwriting
      work that has already been folded in. */
-  var STAMP='2026-12-15b';
+  var STAMP='2026-12-15c';
   try{ if(localStorage.getItem(STAMPK)!==STAMP){
     localStorage.removeItem(WORK); localStorage.removeItem(SPOT);
     localStorage.removeItem(SAVE); localStorage.setItem(STAMPK,STAMP);
@@ -237,12 +237,31 @@
       out.push('<button class="opt" data-n="'+q.replace(/"/g,'&quot;')+'">Use \u201c'+q+'\u201d<em>new</em></button>');
     }
     var pool=ROADS.concat(NAMES.filter(function(n){ return ROADS.indexOf(n)<0; }));
+    /* every word you type has to appear somewhere in the name, in any order,
+       so "headwall ridge" finds "Sun Up Bowl (Headwall Ridge)". Brackets,
+       apostrophes and full stops are ignored on both sides. */
+    var words=String(q||'').toLowerCase().split(/[^a-z0-9]+/i).filter(Boolean).map(flat).filter(Boolean);
+    var hits=[];
     pool.forEach(function(n){
-      if(qq && flat(n).indexOf(qq)<0) return;
-      if(out.length>70) return;
+      var fn=flat(n);
+      if(words.length){
+        for(var i=0;i<words.length;i++){ if(fn.indexOf(words[i])<0) return; }
+      }
+      /* a name that starts with what you typed comes first */
+      hits.push([fn.indexOf(words.length?words[0]:'')===0?0:1, n]);
+    });
+    hits.sort(function(a,b){ return a[0]-b[0]; });
+    /* no cap once you have typed something, so nothing can hide down the list */
+    var cap=words.length?400:70;
+    hits.slice(0,cap).forEach(function(h){
+      var n=h[1];
       out.push('<button class="opt" data-n="'+n.replace(/"/g,'&quot;')+'">'+n+
                (ROADS.indexOf(n)>=0?'<em>road</em>':'')+'</button>');
     });
+    if(!out.length){
+      out.push('<div style="padding:10px 2px;font:600 12px/1.4 Montserrat,sans-serif;opacity:.6">'+
+               'No name matches. Type it out and tap Use “…” to add it.</div>');
+    }
     document.getElementById('list').innerHTML=out.join('');
   }
 
