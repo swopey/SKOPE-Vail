@@ -15,7 +15,7 @@
 */
 (function () {
   'use strict';
-  var C, P, PR, READY = false, LAST = null, LIVE = null, DATA = null;
+  var C, P, PR, READY = false, LAST = null, LIVE = null, DATA = null, TRAILS = null;
 
   var SYM = {e: '●', m: '■', b: '◆', x: '◆◆'};
   var CLS = {easiest: 'e', more: 'm', park: 'm', most: 'b', extreme: 'x',
@@ -188,6 +188,10 @@
            (gone.length === 1 ? 'it is' : 'they are') +
            ' shut today, so this day does not go there.';
     }
+    if (TRAILS && !TRAILS.stale && TRAILS.closedRuns.length) {
+      s += ' ' + TRAILS.closedRuns.length + ' runs are closed and are kept out of it';
+      s += TRAILS.groomed.length ? ', and ' + TRAILS.groomed.length + ' were groomed overnight.' : '.';
+    }
     if (LIVE.stale) s += ' That reading is old, so treat the lines as a guess.';
     return s;
   }
@@ -344,6 +348,26 @@
         req.liveHours = LIVE.hours;
         req.liveAt = LIVE.asOfMin;
       }
+      /* and which runs are shut, which the lift feed knows nothing about */
+      if (TRAILS && !TRAILS.stale && TRAILS.closedRuns.length) {
+        req.closedRuns = (req.closedRuns || []).concat(TRAILS.closedRuns);
+      }
+      /* A LIFT LINE IS OPEN WHEN ITS LIFT TURNS. The trail feed carries no
+         entry for "Chair 11 Line", so it takes its answer from lift 11. */
+      if (LIVE && LIVE.count && DATA && DATA.liftnum && window.SkopeTrails) {
+        var byNum = {};
+        Object.keys(DATA.liftnum).forEach(function (pod) {
+          byNum[String(DATA.liftnum[pod])] = pod;
+        });
+        var shutLines = [];
+        Object.keys(DATA.len_mi || {}).forEach(function (run) {
+          var n = window.SkopeTrails.liftLineNum(run);
+          if (!n) return;
+          var pod = byNum[String(n)];
+          if (pod && LIVE.closedToday.indexOf(pod) >= 0) shutLines.push(run);
+        });
+        if (shutLines.length) req.closedRuns = (req.closedRuns || []).concat(shutLines);
+      }
       plan = P.build(req);
       LAST = {req: req, parsed: parsed, plan: plan};
     } catch (e) { err = e.message; }
@@ -406,7 +430,22 @@
       } catch (e) { LIVE = null; }
     }
     fetch('skope-plan-data.json').then(function (r) { return r.json(); })
-      .then(function (d) { DATA = d; C.load(d); READY = true; wire(); })
+      .then(function (d) {
+        DATA = d; C.load(d); READY = true; wire();
+        /* WHICH RUNS ARE ACTUALLY OPEN. Needs the graph first, because it asks
+           the feed about the runs this planner can actually route through. */
+        if (window.SkopeTrails && window.SkopeTrails.load) {
+          var names = {};
+          d.legs.forEach(function (L) { L.r.forEach(function (r) { names[r] = 1; }); });
+          var list = Object.keys(names);
+          try {
+            window.SkopeTrails.load(list).then(function (t) { TRAILS = t; });
+            setInterval(function () {
+              window.SkopeTrails.load(list).then(function (t) { if (t) TRAILS = t; });
+            }, 30 * 60 * 1000);
+          } catch (e) { TRAILS = null; }
+        }
+      })
       .catch(function () {
         var f = document.getElementById('fld');
         if (f) f.textContent = 'Mountain data did not load';
