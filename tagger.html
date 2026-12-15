@@ -71,7 +71,7 @@
   /* Bump this whenever the file on the server is newer than anything saved on
      a phone. The old saved copy is then thrown away instead of overwriting
      work that has already been folded in. */
-  var STAMP='2026-12-15k';
+  var STAMP='2026-12-15l';
   document.addEventListener('DOMContentLoaded',function(){
     var b=document.getElementById('build'); if(b) b.textContent='BUILD '+STAMP.slice(-3).toUpperCase();
   });
@@ -93,15 +93,24 @@
   /* UNDO. Every action that changes the map snapshots it first, so a drawing
      you did not mean, a wrong name or a wrong Not-a-run can all be taken back. */
   var HIST=[];
+  var PREV='skope-tagger-prev';
   function snap(){
-    try{ HIST.push({g:JSON.stringify(gj), q:queue.slice(), at:at}); }catch(e){ return; }
+    var h;
+    try{ h={g:JSON.stringify(gj), q:queue.slice(), at:at}; }catch(e){ return; }
+    HIST.push(h);
     if(HIST.length>12) HIST.shift();
+    try{ localStorage.setItem(PREV,JSON.stringify(h)); }catch(e){}
   }
   function undo(){
     if(drawing){ endDraw(false); say('Drawing thrown away.');
                  setTimeout(function(){say('');},1800); return; }
     var h=HIST.pop();
-    if(!h){ say('Nothing to undo.'); setTimeout(function(){say('');},1800); return; }
+    if(!h){                      /* page was refreshed: fall back to the saved step */
+      try{ h=JSON.parse(localStorage.getItem(PREV)||'null'); }catch(e){ h=null; }
+      try{ localStorage.removeItem(PREV); }catch(e){}
+    }
+    if(!h){ say('Nothing left to undo. Tap the line on the map to work on it again.');
+            setTimeout(function(){say('');},3800); return; }
     try{ gj=JSON.parse(h.g); }catch(e){ return; }
     queue=h.q; at=h.at;
     UID=0; gj.features.forEach(function(f){ if(f.properties.fid>UID) UID=f.properties.fid; });
@@ -189,6 +198,7 @@
         map.on('mousedown',brush); map.on('mousemove',brush); map.on('drag',brush);
         map.on('touchstart',brush); map.on('touchmove',brush);
         map.on('click',doSplit);
+    map.on('click',pickPiece);
         makeQueue();
         var spot=0;
         try{ spot=parseInt(localStorage.getItem(SPOT)||'0',10)||0; }catch(e){}
@@ -236,7 +246,7 @@
     endPaint();
     if(at>=queue.length){
       document.getElementById('curname').textContent='All done';
-      document.getElementById('curmeta').textContent='';
+      document.getElementById('curmeta').textContent='tap any line on the map to work on it again';
       document.getElementById('count').textContent=queue.length+' of '+queue.length;
       return;
     }
@@ -489,6 +499,24 @@
     drawing=false; pen=[];
     try{ map.getSource('paint').setData({type:'FeatureCollection',features:[]}); }catch(e){}
     say('');
+  }
+
+  /* THE QUEUE IS NOT A CAGE. Tap any line on the map and it becomes the piece
+     you are working on, whether or not it is in the list and even when the
+     list is empty, so anything can be fixed again later. */
+  function pickPiece(e){
+    if(splitting||painting||drawing) return;
+    var hits=[];
+    try{ hits=map.queryRenderedFeatures(
+      [[e.point.x-14,e.point.y-14],[e.point.x+14,e.point.y+14]],{layers:['runs']}); }catch(x){ return; }
+    if(!hits.length) return;
+    var fid=hits[0].properties.fid;
+    var f=byFid(fid); if(!f) return;
+    var k=queue.indexOf(fid);
+    if(k<0){ queue.splice(at,0,fid); k=at; }
+    at=k; show();
+    say('Editing '+(f.properties.n||'that piece')+'. Name it, draw over it, or mark it Not a run.');
+    setTimeout(function(){ say(''); },3200);
   }
 
   function brush(e){
