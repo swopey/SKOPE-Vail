@@ -32,16 +32,22 @@
     straight: 'continue onto'
   };
 
+  // HIS OWN LADDER ARROWS, lifted verbatim out of the app's markup so the
+  // generated rows match the ones he drew by hand. Seven shapes across nine
+  // labels: merge and veer share a glyph, which is his call, not a gap.
   var ARROW = {
-    straight: "<path d='M14 20.2V9.8'/><polygon points='14,3.8 10.3,9.9 17.7,9.9' fill='currentColor' stroke='none'/>",
-    left: "<path d='M14 20.2v-8.6q0-2.2-2.47-4.67'/><polygon points='7.78,3.18 9.33,9.97 14.57,4.73' fill='currentColor' stroke='none'/>",
-    right: "<path d='M10 20.2v-8.6q0-2.2 2.47-4.67'/><polygon points='16.22,3.18 9.43,4.73 14.67,9.97' fill='currentColor' stroke='none'/>"
+    straight: "<svg viewBox='8.30 0 11.40 24' fill='none' stroke='currentColor' stroke-width='2.7' stroke-linecap='round' stroke-linejoin='round'><path d='M 14.00 20.20 L 14.00 9.80'/><polygon points='14.00,3.80 10.30,9.90 17.70,9.90' fill='currentColor' stroke='none'/></svg>",
+    veer_left: "<svg viewBox='5.53 0 11.29 24' fill='none' stroke='currentColor' stroke-width='2.7' stroke-linecap='round' stroke-linejoin='round'><path d='M 14.00 20.20 L 14.00 11.60 Q 14.00 9.40 11.53 6.93'/><polygon points='7.78,3.18 9.33,9.97 14.57,4.73' fill='currentColor' stroke='none'/></svg>",
+    veer_right: "<svg viewBox='11.18 0 11.29 24' fill='none' stroke='currentColor' stroke-width='2.7' stroke-linecap='round' stroke-linejoin='round'><path d='M 14.00 20.20 L 14.00 11.60 Q 14.00 9.40 16.47 6.93'/><polygon points='20.22,3.18 13.43,4.73 18.67,9.97' fill='currentColor' stroke='none'/></svg>",
+    left: "<svg viewBox='-1.45 0 17.70 24' fill='none' stroke='currentColor' stroke-width='2.7' stroke-linecap='round' stroke-linejoin='round'><path d='M 14.00 20.20 L 14.00 11.60 Q 14.00 10.35 12.75 10.35 L 6.10 10.35'/><polygon points='0.80,10.35 6.70,14.05 6.70,6.65' fill='currentColor' stroke='none'/></svg>",
+    right: "<svg viewBox='11.75 0 17.70 24' fill='none' stroke='currentColor' stroke-width='2.7' stroke-linecap='round' stroke-linejoin='round'><path d='M 14.00 20.20 L 14.00 11.60 Q 14.00 10.35 15.25 10.35 L 21.90 10.35'/><polygon points='27.20,10.35 21.30,6.65 21.30,14.05' fill='currentColor' stroke='none'/></svg>",
+    merge_left: "<svg viewBox='5.53 0 11.29 24' fill='none' stroke='currentColor' stroke-width='2.7' stroke-linecap='round' stroke-linejoin='round'><path d='M 14.00 20.20 L 14.00 11.60 Q 14.00 9.40 11.53 6.93'/><polygon points='7.78,3.18 9.33,9.97 14.57,4.73' fill='currentColor' stroke='none'/></svg>",
+    merge_right: "<svg viewBox='11.18 0 11.29 24' fill='none' stroke='currentColor' stroke-width='2.7' stroke-linecap='round' stroke-linejoin='round'><path d='M 14.00 20.20 L 14.00 11.60 Q 14.00 9.40 16.47 6.93'/><polygon points='20.22,3.18 13.43,4.73 18.67,9.97' fill='currentColor' stroke='none'/></svg>",
+    uturn_left: "<svg viewBox='6.30 0 15.40 24' fill='none' stroke='currentColor' stroke-width='2.7' stroke-linecap='round' stroke-linejoin='round'><path d='M 17.00 20.20 L 17.00 11.20 Q 17.00 7.20 13.50 7.20 Q 10.00 7.20 10.00 11.20 L 10.00 13.40'/><polygon points='10.00,19.40 6.30,13.30 13.70,13.30' fill='currentColor' stroke='none'/></svg>",
+    uturn_right: "<svg viewBox='7.30 0 15.40 24' fill='none' stroke='currentColor' stroke-width='2.7' stroke-linecap='round' stroke-linejoin='round'><path d='M 11.00 20.20 L 11.00 11.20 Q 11.00 7.20 14.50 7.20 Q 18.00 7.20 18.00 11.20 L 18.00 13.40'/><polygon points='18.00,19.40 14.30,13.30 21.70,13.30' fill='currentColor' stroke='none'/></svg>"
   };
   function arrowFor(label) {
-    if (!label) return ARROW.straight;
-    if (label.indexOf('left') >= 0) return ARROW.left;
-    if (label.indexOf('right') >= 0) return ARROW.right;
-    return ARROW.straight;
+    return ARROW[label] || ARROW.straight;
   }
 
   function esc(s) {
@@ -75,8 +81,7 @@
     // "Off the lift" only in front of the first run after a chair, which is how
     // his own rows read.
     return '<div class="step ' + cls + rd + '">' +
-      "<i class='ta'><svg viewBox='0 0 24 24' fill='none' stroke='currentColor' stroke-width='2.7' stroke-linecap='round' stroke-linejoin='round'>" +
-      arrowFor(label) + '</svg></i>' + esc(words) +
+      "<i class='ta'>" + arrowFor(label) + '</i>' + esc(words) +
       '<span class="sy">' + SYM[cls] + '</span><b>' + esc(C.display(run)) + '</b></div>';
   }
 

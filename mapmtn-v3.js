@@ -83,7 +83,7 @@
 
   function fetchMarks(cb) {
     if (marks) return cb(marks);
-    fetch('skope-marks.json?v=7').then(function (r) { return r.json(); })
+    fetch('skope-marks.json?v=8').then(function (r) { return r.json(); })
       .then(function (j) { marks = j; cb(j); })
       .catch(function () { cb(null); });
   }
@@ -215,7 +215,7 @@
            matched against his own lift numbers. Runs are coloured in
            his own language: green, blue, black, double black. */
         say('Loading the mountain…');
-        fetch('vail-lines.geojson?v=7').then(function (r) {
+        fetch('vail-lines.geojson?v=8').then(function (r) {
             if (!r.ok) throw new Error('the site returned ' + r.status);
             return r.json();
           })
@@ -534,9 +534,33 @@
     });
   }
 
+  /* HOW FAR OFF THE MOUNTAIN COUNTS AS AWAY. A plan made at home is still
+     worth looking at, so the map has to survive being opened from Arkansas.
+     40 km clears the whole resort and the valley without reaching anywhere
+     else he might plausibly be skiing. */
+  var AWAY_KM = 40, away = false, framedAway = false;
+  function kmFrom(lon, lat, c) {
+    var dx = (lon - c[0]) * 85, dy = (lat - c[1]) * 111;   /* km, close enough */
+    return Math.sqrt(dx * dx + dy * dy);
+  }
+  function nearMountain(lon, lat) {
+    return kmFrom(lon, lat, HOME.center) <= AWAY_KM;
+  }
+
   /* the blue dot, the arrow and the map turning with him */
   function follow(lon, lat, heading) {
     if (!ready || !map || !me) return;
+    /* OFF THE MOUNTAIN, THE MOUNTAIN WINS. Centring on his real position from
+       home flew the camera a thousand miles and left a black screen with one
+       dot on it. When he is not there, the dot comes off and the map stays
+       framed on Vail so the plan is still readable. */
+    if (!nearMountain(lon, lat)) {
+      away = true;
+      try { me.remove(); } catch (e) {}
+      if (!framedAway) { frame(false); framedAway = true; }
+      return;
+    }
+    away = false; framedAway = false;
     me.setLngLat([lon, lat]).addTo(map);
     var el = me.getElement();
     if (typeof heading === 'number' && !isNaN(heading)) {
@@ -583,6 +607,7 @@
   } else { setTimeout(watch, 300); }
 
   root.MTNMAP = { build: build, follow: follow, home: home,
+    away: function () { return away; },
     light: function (names) { lightFn(names); },
     show: function (kind) { showFn(kind); },
                   live: function () { return ready; } };
