@@ -12,6 +12,12 @@
 (function (root) {
   'use strict';
   var map = null, dot = null, plan = null, watchId = null;
+  var away = false, framed = false, LINES = null;
+  var VAIL = [-106.3560, 39.6085], AWAY_KM = 40;
+  function kmFromVail(c) {
+    var dx = (c[0] - VAIL[0]) * 85, dy = (c[1] - VAIL[1]) * 111;
+    return Math.sqrt(dx * dx + dy * dy);
+  }
 
   function canWork() {
     var h = location.hostname || '';
@@ -63,7 +69,10 @@
     document.body.appendChild(p);
     document.getElementById('skm-close').onclick = close;
     document.getElementById('skm-re').onclick = function () {
-      if (map && dot) map.easeTo({center: dot.getLngLat(), zoom: 15.6});
+      if (!map) return;
+      /* off the mountain there is nothing to centre on but the plan */
+      if (away || !dot) { frameRoute(true); return; }
+      map.easeTo({center: dot.getLngLat(), zoom: 15.6});
     };
     document.getElementById('skm-save').onclick = function () {
       var v = document.getElementById('skm-in').value.trim();
@@ -126,7 +135,7 @@
       });
       map.on('load', function () {
         map.addSource('sat', {type: 'raster', tileSize: 256, tiles: [
-          'https://api.mapbox.com/v4/mapbox.satellite/{z}/{x}/{y}@2x.jpg90?access_token=' + token]});
+          'https://api.mapbox.com/styles/v1/mapbox/satellite-v9/tiles/256/{z}/{x}/{y}@2x?access_token=' + token]});
         map.addLayer({id: 'sat', type: 'raster', source: 'sat'});
         map.addSource('route', {type: 'geojson', data: {type: 'FeatureCollection', features: []}});
         map.addLayer({id: 'route-case', type: 'line', source: 'route',
@@ -135,11 +144,64 @@
         map.addLayer({id: 'route-line', type: 'line', source: 'route',
           layout: {'line-cap': 'round', 'line-join': 'round'},
           paint: {'line-color': '#CE8B71', 'line-width': 5}});
+        /* the drawn mountain, so the day can be laid on top of it */
+        fetch('vail-lines.geojson').then(function (r) { return r.json(); })
+          .then(function (j) { LINES = j; drawRoute(); if (away || !dot) frameRoute(false); })
+          .catch(function () { LINES = null; });
         track();
       });
     }).catch(function () {
       document.getElementById('skm-dir').textContent = 'The map library did not load.';
     });
+  }
+
+  /* THE PLAN, DRAWN. The route source was being created and then never given
+     anything, so this screen was satellite and a dot and nothing else. The
+     day's runs are pulled out of the map file by name and laid down in order. */
+  function routeFeatures() {
+    if (!plan || !LINES) return {type: 'FeatureCollection', features: []};
+    var byName = {};
+    LINES.features.forEach(function (f) {
+      var n = f.properties && f.properties.n;
+      if (!n) return;
+      (byName[n] = byName[n] || []).push(f);
+    });
+    var out = [];
+    plan.rows.forEach(function (r) {
+      if (r.kind !== 'ski' || !r.runs) return;
+      r.runs.forEach(function (run) {
+        (byName[run] || []).forEach(function (f) { out.push(f); });
+      });
+    });
+    return {type: 'FeatureCollection', features: out};
+  }
+
+  function drawRoute() {
+    if (!map || !map.getSource || !map.getSource('route')) return;
+    map.getSource('route').setData(routeFeatures());
+  }
+
+  /* fit the whole day on screen, which is what he needs when he is at home */
+  function frameRoute(animate) {
+    if (!map) return;
+    var fc = routeFeatures();
+    var lo = [180, 90], hi = [-180, -90], any = false;
+    fc.features.forEach(function (f) {
+      (f.geometry.coordinates || []).forEach(function (c) {
+        any = true;
+        if (c[0] < lo[0]) lo[0] = c[0];
+        if (c[1] < lo[1]) lo[1] = c[1];
+        if (c[0] > hi[0]) hi[0] = c[0];
+        if (c[1] > hi[1]) hi[1] = c[1];
+      });
+    });
+    if (any) {
+      map.fitBounds([lo, hi], {padding: {top: 120, bottom: 150, left: 36, right: 36},
+                               pitch: 0, bearing: 0, duration: animate ? 700 : 0});
+    } else {
+      map.easeTo({center: VAIL, zoom: 12.6, pitch: 0, bearing: 0,
+                  duration: animate ? 700 : 0});
+    }
   }
 
   function nextStep() {
@@ -167,13 +229,28 @@
       } else dot.setLngLat(c);
       // FACING THE WAY YOU ARE GOING. The phone's heading turns the map, so
       // what is drawn ahead of you is ahead of you.
+      /* HE IS NOT ALWAYS ON THE HILL. Centring on his real position from home
+         flew the camera to Arkansas and left a black screen, so when he is
+         more than 40 km out the map shows the plan instead and says so. */
+      if (kmFromVail(c) > AWAY_KM) {
+        away = true;
+        if (dot) { dot.remove(); dot = null; }
+        if (!framed) { frameRoute(false); framed = true; }
+        dir.textContent = plan ? 'Your plan, start to finish' : 'Vail';
+        sub.textContent = 'NOT AT THE MOUNTAIN · SHOWING THE WHOLE DAY';
+        return;
+      }
+      away = false; framed = false;
       var head = (pos.coords.heading != null && !isNaN(pos.coords.heading))
         ? pos.coords.heading : map.getBearing();
       map.easeTo({center: c, bearing: head, zoom: 15.6, pitch: 62, duration: 700});
       dir.textContent = nextStep();
       sub.textContent = 'SKOPE LIVE · VAIL';
     }, function () {
-      dir.textContent = 'Location is off. Turn it on for this page to follow you.';
+      dir.textContent = plan ? 'Your plan, start to finish' : 'Vail';
+      sub.textContent = 'LOCATION IS OFF · SHOWING THE WHOLE DAY';
+      away = true;
+      if (!framed) { frameRoute(false); framed = true; }
     }, {enableHighAccuracy: true, maximumAge: 2000, timeout: 12000});
   }
 
