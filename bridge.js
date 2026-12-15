@@ -15,7 +15,7 @@
 */
 (function () {
   'use strict';
-  var C, P, PR, READY = false, LAST = null;
+  var C, P, PR, READY = false, LAST = null, LIVE = null;
 
   var SYM = {e: '●', m: '■', b: '◆', x: '◆◆'};
   var CLS = {easiest: 'e', more: 'm', park: 'm', most: 'b', extreme: 'x',
@@ -149,6 +149,21 @@
     return n;
   }
 
+  // One plain sentence saying whether this day was built on live lift status
+  // or on the static model, so a plan is never silently out of date.
+  function liveLine() {
+    if (!LIVE || !LIVE.count) return 'Built on the usual operating pattern, not a live reading.';
+    var shut = LIVE.closedToday.length;
+    var s = 'Built on live lift status';
+    if (typeof LIVE.ageMinutes === 'number') {
+      s += LIVE.ageMinutes < 2 ? ' from just now' : ' from ' + LIVE.ageMinutes + ' minutes ago';
+    }
+    s += shut ? ', with ' + shut + ' lift' + (shut === 1 ? '' : 's') + ' shut today and planned around.'
+              : ', everything turning.';
+    if (LIVE.stale) s += ' That reading is old, so treat the lines as a guess.';
+    return s;
+  }
+
   function fill(plan, req, audit) {
     var M = plan.M;
     var lifts = plan.rows.filter(function (r) { return r.kind === 'lift'; }).length;
@@ -164,6 +179,7 @@
       if (rest) {
         var tail = rest.childNodes[rest.childNodes.length - 1];
         var extra = areasIn(plan) + ' areas, cleared one at a time rather than criss-crossed.';
+        extra += ' ' + liveLine();
         if (audit.note.length) extra += ' ' + audit.note.join(' ');
         if (audit.bad.length) extra += ' Check: ' + audit.bad.join('; ');
         if (tail && tail.nodeType === 3) tail.textContent = ' ' + extra;
@@ -257,6 +273,13 @@
              band: parsed.band || 4, areas: parsed.areas,
              powder: parsed.powder, season: 'early', lunch: parsed.lunch,
              beam: parsed.areas && parsed.areas.length > 5 ? 40 : 24};
+      // What is actually turning on the hill, if the feed answered in time.
+      if (LIVE && LIVE.count) {
+        req.closedLifts = (req.closedLifts || []).concat(LIVE.closedToday);
+        req.liveWaits = LIVE.waits;
+        req.liveHours = LIVE.hours;
+        req.liveAt = LIVE.asOfMin;
+      }
       plan = P.build(req);
       LAST = {req: req, parsed: parsed, plan: plan};
     } catch (e) { err = e.message; }
@@ -308,6 +331,16 @@
     openTab();
     window.addEventListener('hashchange', openTab);
     C = window.SKOPE_PLANNER_CORE; P = window.SKOPE_PLANNER; PR = window.SKOPE_PARSE;
+    // LIVE LIFT STATUS. Fired off alongside the mountain data, never waited on.
+    // If it fails, LIVE stays null and every plan is built the old way.
+    if (window.SkopeLive && window.SkopeLive.load) {
+      try {
+        window.SkopeLive.load().then(function (s) { LIVE = s; });
+        setInterval(function () {
+          window.SkopeLive.load().then(function (s) { if (s) LIVE = s; });
+        }, 5 * 60 * 1000);
+      } catch (e) { LIVE = null; }
+    }
     fetch('skope-plan-data.json').then(function (r) { return r.json(); })
       .then(function (d) { C.load(d); READY = true; wire(); })
       .catch(function () {
