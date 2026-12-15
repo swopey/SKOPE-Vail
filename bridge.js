@@ -15,7 +15,7 @@
 */
 (function () {
   'use strict';
-  var C, P, PR, READY = false, LAST = null, LIVE = null;
+  var C, P, PR, READY = false, LAST = null, LIVE = null, DATA = null;
 
   var SYM = {e: '●', m: '■', b: '◆', x: '◆◆'};
   var CLS = {easiest: 'e', more: 'm', park: 'm', most: 'b', extreme: 'x',
@@ -156,7 +156,24 @@
 
   // One plain sentence saying whether this day was built on live lift status
   // or on the static model, so a plan is never silently out of date.
-  function liveLine() {
+  /* WHICH OF THE AREAS HE ASKED FOR ARE SHUT. Quietly handing back a front
+     side day when he asked for the Back Bowls is the worst possible answer:
+     it looks like a real plan and it is not the day he asked for. */
+  function shutAreas(req) {
+    if (!LIVE || !LIVE.count || !DATA || !DATA.ops || !DATA.ops.areas) return [];
+    var want = req && req.areas;
+    if (!want || !want.length) return [];
+    var shut = [];
+    want.forEach(function (a) {
+      var pods = DATA.ops.areas[a];
+      if (!pods || !pods.length) return;
+      var anyOpen = pods.some(function (p) { return LIVE.closedToday.indexOf(p) < 0; });
+      if (!anyOpen) shut.push(a);
+    });
+    return shut;
+  }
+
+  function liveLine(req) {
     if (!LIVE || !LIVE.count) return 'Built on the usual operating pattern, not a live reading.';
     var shut = LIVE.closedToday.length;
     var s = 'Built on live lift status';
@@ -165,6 +182,12 @@
     }
     s += shut ? ', with ' + shut + ' lift' + (shut === 1 ? '' : 's') + ' shut today and planned around.'
               : ', everything turning.';
+    var gone = shutAreas(req);
+    if (gone.length) {
+      s += ' You asked for ' + gone.join(' and ') + ', and ' +
+           (gone.length === 1 ? 'it is' : 'they are') +
+           ' shut today, so this day does not go there.';
+    }
     if (LIVE.stale) s += ' That reading is old, so treat the lines as a guess.';
     return s;
   }
@@ -184,7 +207,7 @@
       if (rest) {
         var tail = rest.childNodes[rest.childNodes.length - 1];
         var extra = areasIn(plan) + ' areas, cleared one at a time rather than criss-crossed.';
-        extra += ' ' + liveLine();
+        extra += ' ' + liveLine(req);
         if (audit.note.length) extra += ' ' + audit.note.join(' ');
         if (audit.bad.length) extra += ' Check: ' + audit.bad.join('; ');
         if (tail && tail.nodeType === 3) tail.textContent = ' ' + extra;
@@ -383,7 +406,7 @@
       } catch (e) { LIVE = null; }
     }
     fetch('skope-plan-data.json').then(function (r) { return r.json(); })
-      .then(function (d) { C.load(d); READY = true; wire(); })
+      .then(function (d) { DATA = d; C.load(d); READY = true; wire(); })
       .catch(function () {
         var f = document.getElementById('fld');
         if (f) f.textContent = 'Mountain data did not load';
