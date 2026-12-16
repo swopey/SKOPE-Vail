@@ -1,0 +1,589 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover"/>
+<title>SKOPE — Name the pieces you threw out</title>
+<link href="https://fonts.googleapis.com/css2?family=Montserrat:wght@400;600;700;800&display=swap" rel="stylesheet"/>
+<style>
+  :root{ --ink:#2E2A44; --nav:#EDEBF5; --accent:#CE8B71; --mut:rgba(46,42,68,.55);
+         --edge:rgba(104,92,166,.18); }
+  *{box-sizing:border-box;margin:0;padding:0;-webkit-tap-highlight-color:transparent}
+  html,body{height:100%;overflow:hidden}
+  body{font-family:'Montserrat',system-ui,sans-serif;color:var(--ink);background:var(--nav)}
+  #map{position:absolute;inset:0}
+  .bar{position:absolute;left:0;right:0;top:0;z-index:5;padding:calc(env(safe-area-inset-top) + 10px) 14px 10px;
+       background:rgba(237,235,245,.9);-webkit-backdrop-filter:blur(20px);backdrop-filter:blur(20px);
+       display:flex;align-items:center;gap:10px}
+  .bar b{font-size:13px;font-weight:800;letter-spacing:.1em;text-transform:uppercase}
+  .bar span{font-size:12px;font-weight:700;color:var(--mut);margin-left:auto}
+  .sheet{position:absolute;left:0;right:0;bottom:0;z-index:6;background:#fff;
+         border-radius:20px 20px 0 0;padding:14px 14px calc(env(safe-area-inset-bottom) + 12px);
+         box-shadow:0 -2px 24px rgba(45,42,69,.16);max-height:62%;display:flex;flex-direction:column}
+  .now{display:flex;align-items:baseline;gap:8px;margin-bottom:10px}
+  .now i{font-style:normal;font-size:16px;font-weight:800}
+  .now u{text-decoration:none;font-size:11px;font-weight:700;color:var(--mut);text-transform:uppercase;letter-spacing:.08em}
+  input{width:100%;height:42px;border-radius:100px;border:1px solid var(--edge);padding:0 16px;
+        font:600 16px 'Montserrat',sans-serif;color:var(--ink);background:none;margin-bottom:10px}
+  .list{flex:1;overflow-y:auto;-webkit-overflow-scrolling:touch;margin:0 -4px}
+  .opt{display:block;width:100%;text-align:left;border:0;background:none;padding:11px 10px;border-radius:12px;
+       font:700 14px 'Montserrat',sans-serif;color:var(--ink)}
+  .opt:active{background:rgba(206,139,113,.18)}
+  .opt em{font-style:normal;float:right;font-size:10px;font-weight:700;color:var(--mut);letter-spacing:.08em}
+  .acts{display:flex;gap:8px;margin-top:10px;flex-shrink:0}
+  /* Tracing needs the map, not the name list. */
+  body.tracing .sheet{max-height:none;height:auto}
+  body.tracing .list,
+  body.tracing #q,
+  body.tracing .now{display:none}
+  body.tracing .acts{margin-top:0}
+  .acts button{flex:1;height:44px;padding:0 2px;border-radius:100px;border:1px solid var(--edge);background:none;
+                font:800 11px 'Montserrat',sans-serif;letter-spacing:.04em;text-transform:uppercase;color:var(--ink)}
+  .acts button.go{background:var(--ink);color:#fff;border-color:var(--ink)}
+  .acts button.warn{color:#B4553F}
+  .acts button.ok{flex:1.7;background:#1B8A4B;color:#fff;border-color:#1B8A4B;font-weight:700}
+  .msg{position:absolute;left:14px;right:14px;top:72px;z-index:7;background:rgba(46,42,68,.93);color:#fff;
+       border-radius:13px;padding:11px 14px;font:700 11.5px/1.4 'Montserrat',sans-serif}
+</style>
+</head>
+<body>
+<div id="map"></div>
+<div class="bar"><b>Name what you threw out</b><span id="build" style="font:800 9px 'Montserrat',sans-serif;opacity:.45;margin-left:8px"></span><span id="count">—</span><button id="sat" style="margin-left:10px;border:0;background:none;font:800 10px 'Montserrat',sans-serif;letter-spacing:.06em;text-transform:uppercase;color:#2E2A44">Satellite</button><button id="undo" style="margin-left:10px;border:0;background:none;font:800 10px 'Montserrat',sans-serif;letter-spacing:.06em;text-transform:uppercase;color:#2E2A44">Undo</button><button id="reset" style="margin-left:10px;border:0;background:none;font:800 10px 'Montserrat',sans-serif;letter-spacing:.06em;text-transform:uppercase;color:#B4553F">Start over</button></div>
+<div id="msg" class="msg" style="display:none"></div>
+
+<div class="sheet">
+  <div class="now"><i id="curname">—</i><u id="curmeta"></u></div>
+  <input id="q" placeholder="Search your runs" autocomplete="off" autocorrect="off" spellcheck="false"/>
+  <div class="list" id="list"></div>
+  <div class="acts">
+    <button id="paint">Paint</button>
+    <button id="draw">Draw</button>
+    <button id="skip" class="ok">Approve ✓</button>
+    <button id="drop" class="warn">Not a run</button>
+    <button id="save" class="go">Download</button>
+  </div>
+</div>
+
+<script>
+(function(){
+  'use strict';
+  var KEY='skope-mapbox-token', SAVE='skope-drop-edits';
+  var WORK='skope-drop-work', SPOT='skope-drop-spot', STAMPK='skope-drop-stamp';
+  /* Bump this whenever the file on the server is newer than anything saved on
+     a phone. The old saved copy is then thrown away instead of overwriting
+     work that has already been folded in. */
+  var STAMP='2026-12-15-dropped-2';
+  document.addEventListener('DOMContentLoaded',function(){
+    var b=document.getElementById('build'); if(b) b.textContent='BUILD '+STAMP.slice(-3).toUpperCase();
+  });
+  try{ if(localStorage.getItem(STAMPK)!==STAMP){
+    localStorage.removeItem(WORK); localStorage.removeItem(SPOT);
+    localStorage.removeItem(SAVE); localStorage.setItem(STAMPK,STAMP);
+  } }catch(e){}
+  function token(){
+    try{ var q=new URLSearchParams(location.search).get('token');
+      if(q){ localStorage.setItem(KEY,q); return q; }
+      return localStorage.getItem(KEY)||''; }catch(e){ return ''; }
+  }
+  function say(t){ var m=document.getElementById('msg');
+    if(!t){ m.style.display='none'; return; } m.style.display='block'; m.textContent=t; }
+
+  var gj=null, queue=[], at=0, map=null, NAMES=[], ROADS=[], UID=0, splitting=false;
+  var painting=false, lo=-1, hi=-1, resumed=false;
+  var drawing=false, pen=[], DIFF={};
+  /* UNDO. Every action that changes the map snapshots it first, so a drawing
+     you did not mean, a wrong name or a wrong Not-a-run can all be taken back. */
+  var HIST=[];
+  var PREV='skope-drop-prev';
+  function snap(){
+    var h;
+    try{ h={g:JSON.stringify(gj), q:queue.slice(), at:at}; }catch(e){ return; }
+    HIST.push(h);
+    if(HIST.length>12) HIST.shift();
+    try{ localStorage.setItem(PREV,JSON.stringify({s:STAMP,h:h})); }catch(e){}
+  }
+  function undo(){
+    if(drawing){ endDraw(false); say('Drawing thrown away.');
+                 setTimeout(function(){say('');},1800); return; }
+    var h=HIST.pop();
+    if(!h){                      /* page was refreshed: fall back to the saved step */
+      try{
+        var raw=JSON.parse(localStorage.getItem(PREV)||'null');
+        h=(raw && raw.s===STAMP) ? raw.h : null;   /* a step from an older build is NOT ours */
+      }catch(e){ h=null; }
+      try{ localStorage.removeItem(PREV); }catch(e){}
+    }
+    if(!h){ say('Nothing left to undo. Tap the line on the map to work on it again.');
+            setTimeout(function(){say('');},3800); return; }
+    try{ gj=JSON.parse(h.g); }catch(e){ return; }
+    UID=0; gj.features.forEach(function(f){ if(f.properties.fid>UID) UID=f.properties.fid; });
+    /* keep only the pieces that still exist, else the screen locks on a ghost */
+    queue=(h.q||[]).filter(function(id){ return !!byFid(id); });
+    if(!queue.length) makeQueue();
+    at=Math.min(Math.max(h.at||0,0),queue.length);
+    refresh(); show();
+    try{ localStorage.setItem(SPOT,String(at)); }catch(e){}
+    say('Undone.'); setTimeout(function(){say('');},1800);
+  }
+  /* the old skope-tagger-edits restore is gone for good: it re-applied saved
+     names to lines BY POSITION, which is what put run names onto lifts. */
+
+  function load(cb){
+    var tk=token();
+    if(!tk){ say('Open this page once with ?token=YOUR_TOKEN on the end.'); return; }
+    var css=document.createElement('link'); css.rel='stylesheet';
+    css.href='https://api.mapbox.com/mapbox-gl-js/v3.6.0/mapbox-gl.css';
+    document.head.appendChild(css);
+    var s=document.createElement('script');
+    s.src='https://api.mapbox.com/mapbox-gl-js/v3.6.0/mapbox-gl.js';
+    s.onload=function(){ window.mapboxgl.accessToken=tk; cb(); };
+    s.onerror=function(){ say('Could not load the map library.'); };
+    document.head.appendChild(s);
+  }
+
+  function build(){
+    map=new mapboxgl.Map({container:'map',style:'mapbox://styles/mapbox/light-v11',
+      center:[-106.356,39.6085],zoom:12.4,pitch:0,bearing:182,attributionControl:false});
+    map.on('load',function(){
+      try{
+        [['land','background-color','#EEECF7'],['landuse','fill-color','#EEECF7'],
+         ['national-park','fill-color','#EEECF7'],['water','fill-color','#C6CBE0'],
+         ['building','fill-color','#E3E0EF']].forEach(function(a){
+          if(map.getLayer(a[0])) map.setPaintProperty(a[0],a[1],a[2]); });
+        ['road-path-trail','road-path-cycleway-piste','road-path','road-steps','road-pedestrian',
+         'road-simple','bridge-simple','tunnel-simple','road-rail','waterway','land-structure-line'
+        ].forEach(function(id){ if(map.getLayer(id)) map.setLayoutProperty(id,'visibility','none'); });
+      }catch(e){}
+
+      fetch('vail-tag.geojson?v='+STAMP).then(function(r){ return r.json(); }).then(function(j){
+        gj=j;
+        /* a stable handle per piece, so the lit filter can name one exactly */
+        gj.features.forEach(function(f){ f.properties.fid=++UID; });
+
+        /* pick up where he left off */
+        var saved=null;
+        try{ saved=JSON.parse(localStorage.getItem(WORK)||'null'); }catch(e){}
+        if(saved&&saved.features&&saved.features.length){
+          gj=saved;
+          UID=0; gj.features.forEach(function(f){ if(f.properties.fid>UID) UID=f.properties.fid; });
+          resumed=true;
+        }
+
+
+        map.addSource('v',{type:'geojson',data:gj});
+        map.addLayer({id:'runs',type:'line',source:'v',
+          filter:['all',['==',['get','k'],'run'],['!',['has','__drop']]],
+          layout:{'line-cap':'round','line-join':'round'},
+          paint:{'line-color':['match',['get','d'],'green','#3F9E62','blue','#3C7CD6',
+                   'black','#343047','dblack','#343047','#9A96A8'],
+                 'line-opacity':0.3,'line-width':2}});
+        /* the pieces he threw out, faint, so he can see what else is on
+           offer around the one he is being asked about */
+        map.addLayer({id:'cands',type:'line',source:'v',
+          filter:['all',['==',['get','k'],'run'],['has','__drop']],
+          layout:{'line-cap':'round','line-join':'round'},
+          paint:{'line-color':'#6E7480','line-opacity':0.45,'line-width':1.8,
+                 'line-dasharray':[3,2]}});
+        map.addLayer({id:'lifts',type:'line',source:'v',
+          filter:['==',['get','k'],'lift'],
+          layout:{'line-cap':'round','line-join':'round'},
+          paint:{'line-color':'#CE8B71','line-opacity':0.75,'line-width':2.4}});
+        map.addLayer({id:'liftnum',type:'symbol',source:'v',
+          filter:['all',['==',['get','k'],'lift'],['has','num']],
+          layout:{'symbol-placement':'line-center','text-field':['get','num'],'text-size':11.5,
+                  'text-font':['Montserrat ExtraBold','Arial Unicode MS Bold']},
+          paint:{'text-color':'#2E2A44','text-halo-color':'#FFF','text-halo-width':1.5,'text-halo-blur':1.4}});
+        map.addLayer({id:'lit-case',type:'line',source:'v',filter:['==',['get','fid'],-1],
+          layout:{'line-cap':'round','line-join':'round'},
+          paint:{'line-color':'#FFFFFF','line-width':13}});
+        map.addLayer({id:'lit',type:'line',source:'v',filter:['==',['get','fid'],-1],
+          layout:{'line-cap':'round','line-join':'round'},
+          paint:{'line-color':'#7A5CF0','line-width':6}});
+
+        map.addSource('sat',{type:'raster',tileSize:256,
+          tiles:['https://api.mapbox.com/styles/v1/mapbox/satellite-v9/tiles/256/{z}/{x}/{y}@2x?access_token='+token()]});
+        map.addLayer({id:'sat',type:'raster',source:'sat',
+          layout:{visibility:'none'},paint:{'raster-opacity':1}},'runs');
+
+        map.addSource('paint',{type:'geojson',data:{type:'FeatureCollection',features:[]}});
+        map.addLayer({id:'paint',type:'line',source:'paint',
+          layout:{'line-cap':'round','line-join':'round'},
+          paint:{'line-color':'#F0B429','line-width':9,'line-opacity':0.95}});
+        map.on('mousedown',brush); map.on('mousemove',brush); map.on('drag',brush);
+        map.on('touchstart',brush); map.on('touchmove',brush);
+        map.on('click',doSplit);
+    map.on('click',pickPiece);
+        makeQueue();
+        var spot=0;
+        try{ spot=parseInt(localStorage.getItem(SPOT)||'0',10)||0; }catch(e){}
+        at=Math.min(Math.max(spot,0),queue.length);
+        show();
+        if(resumed) { say('Picked up where you left off, piece '+(at+1)+'.');
+                      setTimeout(function(){ say(''); },3200); }
+      }).catch(function(){ say('Could not load vail-tag.geojson.'); });
+    });
+  }
+
+  /* THE QUEUE: the pieces most likely to be wrong, worst first.
+     1. pieces with no name at all
+     2. pieces carrying a name that is not on his run list
+     3. every piece of a road or catwalk, because those are the ones that
+        OpenStreetMap chops into five and names three different things */
+  function makeQueue(){
+    var his={}; NAMES.forEach(function(n){ his[flat(n)]=1; });
+    var road={}; ROADS.forEach(function(n){ road[flat(n)]=1; });
+    var s0=[],a=[],b=[],c=[],d=[];
+    gj.features.forEach(function(f){
+      var p=f.properties; if(p.k!=='run') return;
+      /* ONCE YOU HAVE SIGNED OFF A PIECE IT NEVER COMES BACK. The old queue
+         re-asked every road piece on every visit, which meant doing the same
+         work again after each upload. _ok rides along in the exported file. */
+      if(p._ok) return;
+      var n=p.n||'';
+      if(p.__sus) s0.push(p.fid);
+      else if(!n) a.push(p.fid);
+      else if(!his[flat(n)]) b.push(p.fid);
+      else if(road[flat(n)]) c.push(p.fid);
+      else d.push(p.fid);                 /* everything else, so nothing is skipped */
+    });
+    queue=s0.concat(a,b,c,d);
+  }
+  function flat(x){ return String(x||'').toLowerCase().replace(/[^a-z0-9]/g,''); }
+
+  function byFid(fid){
+    for(var k=0;k<gj.features.length;k++){ if(gj.features[k].properties.fid===fid) return gj.features[k]; }
+    return null;
+  }
+
+  function show(){
+    splitting=false; lo=-1; hi=-1;
+    try{ drawPaint(); }catch(e){}
+    endPaint();
+    if(at>=queue.length){
+      document.getElementById('curname').textContent='All done';
+      document.getElementById('curmeta').textContent='tap any line on the map to work on it again';
+      document.getElementById('count').textContent=queue.length+' of '+queue.length;
+      return;
+    }
+    try{ localStorage.setItem(SPOT,String(at)); }catch(e){}
+    while(at<queue.length && !byFid(queue[at])) at++;   /* skip pieces that are gone */
+    if(at>=queue.length){
+      document.getElementById('curname').textContent='All done';
+      document.getElementById('curmeta').textContent='tap any line on the map to work on it again';
+      document.getElementById('count').textContent=queue.length+' of '+queue.length;
+      return;
+    }
+    var i=queue[at], f=byFid(i);
+    var p=f.properties;
+    document.getElementById('curname').textContent=p.n||'(no name)';
+    /* What OpenStreetMap calls this line, for reference only. Its own tag is
+       NOT trustworthy: some service roads up here are tagged as ski pistes. */
+    var t=p._t, src='';
+    if(t){
+      var trailD=t[1], roadD=t[3];
+      if(trailD<=25 && trailD<=roadD)      src=' · '+t[0];
+      else if(roadD<=25 && roadD<trailD)   src=' · road: '+t[2];
+      else if(trailD<=60 && trailD<=roadD) src=' · near '+t[0]+' ('+trailD+'m)';
+      else if(roadD<=60)                   src=' · near road '+t[2]+' ('+roadD+'m)';
+      else                                 src=' · hand drawn';
+    }
+    /* The test that actually works. A service road climbs away and switchbacks
+       home, so a chunk of its length runs back the way it came. A ski line
+       never does that: you only go one way down the hill. */
+    var warn = (p._b>=12) ? ' ⚠ SWITCHBACK ROAD, doubles back '+p._b+'%' : '';
+    var el=document.getElementById('curmeta');
+    var tip = p.tip ? (' · looks like ' + p.tip) : '';
+    var nearTxt = (typeof p.near === 'number') ? (' · ' + p.near + 'm from a lift') : '';
+    el.textContent=(p.__drop?'THROWN OUT · ':'')+(p.d||'road')+' · '+
+      f.geometry.coordinates.length+' pts'+nearTxt+tip+src+warn;
+    el.style.color = warn ? '#B4553F' : '';
+    document.getElementById('count').textContent=(at+1)+' of '+queue.length;
+    try{
+      map.setFilter('lit',['==',['get','fid'],i]);
+      map.setFilter('lit-case',['==',['get','fid'],i]);
+    }catch(e){}
+    var bb=[999,999,-999,-999];
+    f.geometry.coordinates.forEach(function(c){
+      if(c[0]<bb[0])bb[0]=c[0]; if(c[1]<bb[1])bb[1]=c[1];
+      if(c[0]>bb[2])bb[2]=c[0]; if(c[1]>bb[3])bb[3]=c[1]; });
+    map.fitBounds([[bb[0],bb[1]],[bb[2],bb[3]]],
+      {padding:{top:120,bottom:Math.round(innerHeight*0.62)+30,left:40,right:40},
+       maxZoom:15.4,bearing:182,duration:500});
+    /* a piece at a lift tip almost always wants that lift's own name, so put
+       it in the box: the list then shows it first and it is one tap away.
+       Clearing the box brings the whole list back. */
+    var pre = p.tip || '';
+    document.getElementById('q').value = pre;
+    paint(pre);
+  }
+
+  function paint(q){
+    var qq=flat(q), out=[];
+    if(q && NAMES.indexOf(q)<0){
+      out.push('<button class="opt" data-n="'+q.replace(/"/g,'&quot;')+'">Use \u201c'+q+'\u201d<em>new</em></button>');
+    }
+    var pool=ROADS.concat(NAMES.filter(function(n){ return ROADS.indexOf(n)<0; }));
+    /* every word you type has to appear somewhere in the name, in any order,
+       so "headwall ridge" finds "Sun Up Bowl (Headwall Ridge)". Brackets,
+       apostrophes and full stops are ignored on both sides. */
+    var words=String(q||'').toLowerCase().split(/[^a-z0-9]+/i).filter(Boolean).map(flat).filter(Boolean);
+    var hits=[];
+    pool.forEach(function(n){
+      var fn=flat(n);
+      if(words.length){
+        for(var i=0;i<words.length;i++){ if(fn.indexOf(words[i])<0) return; }
+      }
+      /* an exact match goes above everything. "Top of #1" was otherwise
+         losing to "Top of 10 Access Road", because the search throws away
+         the # and both then begin "topof1". */
+      var rank = (fn === qq) ? -1 : (fn.indexOf(words.length?words[0]:'')===0 ? 0 : 1);
+      hits.push([rank, n]);
+    });
+    hits.sort(function(a,b){ return a[0]-b[0]; });
+    /* no cap once you have typed something, so nothing can hide down the list */
+    var cap=words.length?400:70;
+    hits.slice(0,cap).forEach(function(h){
+      var n=h[1];
+      out.push('<button class="opt" data-n="'+n.replace(/"/g,'&quot;')+'">'+n+
+               (ROADS.indexOf(n)>=0?'<em>road</em>':'')+'</button>');
+    });
+    if(!out.length){
+      out.push('<div style="padding:10px 2px;font:600 12px/1.4 Montserrat,sans-serif;opacity:.6">'+
+               'No name matches. Type it out and tap Use “…” to add it.</div>');
+    }
+    document.getElementById('list').innerHTML=out.join('');
+  }
+
+  function setName(n){
+    var f=byFid(queue[at]); if(!f){ at++; return show(); }
+    if(f.properties.k!=='run'){ at++; return show(); }   /* never touch a lift */
+    snap();
+    if(lo>=0&&hi>lo&&n!==null&&n!==''){ return namePainted(f,n); }
+    if(n===null){ f.properties.__drop=1; delete f.properties.n; }
+    else if(n===''){ delete f.properties.n; }
+    else { f.properties.n=n; delete f.properties.__drop;
+           if(DIFF[n]) f.properties.d=DIFF[n]; }
+    delete f.properties.__sus;
+    f.properties._ok=1;
+    refresh(); at++; show();
+  }
+
+  /* name only the stretch he painted, and hand the rest back to the queue */
+  function namePainted(f,n){
+    var cs=f.geometry.coordinates;
+    var a=cs.slice(0,lo+1), mid=cs.slice(lo,hi+1), b=cs.slice(hi);
+    var pos=gj.features.indexOf(f), add=[];
+    f.geometry.coordinates=mid; f.properties.n=n; delete f.properties.__drop;
+    if(DIFF[n]) f.properties.d=DIFF[n];
+    function piece(co){
+      var nf={type:'Feature',properties:{k:'run',d:f.properties.d,fid:++UID},
+              geometry:{type:'LineString',coordinates:co}};
+      return nf;
+    }
+    if(b.length>1){ var nb=piece(b); gj.features.splice(pos+1,0,nb); add.push(nb.properties.fid); }
+    if(a.length>1){ var na=piece(a); gj.features.splice(pos,0,na); add.push(na.properties.fid); }
+    add.forEach(function(fid,k){ queue.splice(at+1+k,0,fid); });
+    lo=-1; hi=-1; drawPaint(); endPaint();
+    refresh(); at++; show();
+  }
+
+  /* KEEP THE WHOLE JOB, NOT A LIST OF NAMES. He closed the tab and lost an
+     hour, because only the names were being written down and nothing put
+     them back on load. Now the entire working file is saved after every
+     decision, splits and all, and read straight back when the page opens. */
+  function refresh(){
+    try{ map.getSource('v').setData(gj); }catch(e){}
+    try{
+      localStorage.setItem(WORK,JSON.stringify(gj));
+    }catch(e){}
+  }
+
+  /* A PIECE THAT IS TWO RUNS. OpenStreetMap runs one line through what he
+     knows as two different cat tracks, so the piece has to be cut before it
+     can be named. Tap the spot where it changes; both halves then come up
+     one after the other to be named. */
+  function doSplit(e){
+    if(!splitting) return;
+    var f=byFid(queue[at]); if(!f) return;
+    var cs=f.geometry.coordinates, best=-1, bd=1e9;
+    for(var k=0;k<cs.length;k++){
+      var pt=map.project(cs[k]);
+      var dd=(pt.x-e.point.x)*(pt.x-e.point.x)+(pt.y-e.point.y)*(pt.y-e.point.y);
+      if(dd<bd){ bd=dd; best=k; }
+    }
+    if(best<1||best>cs.length-2){ say('Tap further along the purple line.'); return; }
+    var head=cs.slice(0,best+1), tail=cs.slice(best);
+    f.geometry.coordinates=head;
+    var nf={type:'Feature',properties:{k:'run',d:f.properties.d,fid:++UID},geometry:{type:'LineString',coordinates:tail}};
+    if(f.properties.n) nf.properties.n=f.properties.n;
+    var pos=gj.features.indexOf(f);
+    gj.features.splice(pos+1,0,nf);
+    queue.splice(at+1,0,nf.properties.fid);
+    splitting=false; say('Cut. Name the first half, then the second.');
+    setTimeout(function(){ say(''); },2600);
+    refresh(); show();
+  }
+
+  document.getElementById('list').addEventListener('click',function(e){
+    var b=e.target.closest ? e.target.closest('.opt') : null;
+    if(b) setName(b.getAttribute('data-n'));
+  });
+  document.getElementById('sat').addEventListener('click',function(){
+    var on=map.getLayoutProperty('sat','visibility')==='visible';
+    map.setLayoutProperty('sat','visibility',on?'none':'visible');
+    this.style.color=on?'#2E2A44':'#CE8B71';
+    /* over photography the faint lines vanish, so lift them while it is on */
+    try{
+      map.setPaintProperty('runs','line-opacity',on?0.3:0.95);
+      map.setPaintProperty('runs','line-width',on?2:2.6);
+    }catch(e){}
+  });
+
+  document.getElementById('reset').addEventListener('click',function(){
+    if(!confirm('Throw away every name you have set and start from the beginning?')) return;
+    try{ localStorage.removeItem(WORK); localStorage.removeItem(SPOT); localStorage.removeItem(SAVE); }catch(e){}
+    location.reload();
+  });
+  document.getElementById('q').addEventListener('input',function(){ paint(this.value); });
+  document.getElementById('skip').addEventListener('click',function(){
+    var sf=byFid(queue[at]); if(sf){ snap(); sf.properties._ok=1; refresh(); } at++; show(); });
+  document.getElementById('drop').addEventListener('click',function(){ setName(null); });
+  /* PAINT. He wanted to colour along the piece and say "that part is Skid
+     Road (top)". Drag a finger down the purple line and the stretch you
+     cover goes bright; then tap the name and only that stretch takes it.
+     The rest of the piece comes back round to be named on its own. */
+  document.getElementById('undo').addEventListener('click',undo);
+
+  document.getElementById('draw').addEventListener('click',function(){
+    if(drawing){ endDraw(true); return; }
+    if(painting) endPaint();
+    drawing=true; pen=[];
+    document.body.classList.add('tracing');
+    try{ map.dragPan.disable(); map.touchZoomRotate.disable(); }catch(e){}
+    this.textContent='Done';
+    var u=document.getElementById('undo'); if(u) u.textContent='Cancel';
+    say('Trace the run with your finger, then tap Done. Cancel throws it away.');
+  });
+
+  document.getElementById('paint').addEventListener('click',function(){
+    if(painting){ endPaint(); return; }
+    painting=true; lo=-1; hi=-1;
+    document.body.classList.add('tracing');
+    try{ map.dragPan.disable(); map.touchZoomRotate.disable(); }catch(e){}
+    this.textContent='Done';
+    say('Drag your finger along the part you are naming.');
+  });
+
+  function endPaint(){
+    painting=false;
+    document.body.classList.remove('tracing');
+    try{ map.dragPan.enable(); map.touchZoomRotate.enable(); }catch(e){}
+    var b=document.getElementById('paint'); if(b) b.textContent='Paint';
+    say('');
+  }
+
+  function nearestVertex(pt){
+    var f=byFid(queue[at]); if(!f) return -1;
+    var cs=f.geometry.coordinates, best=-1, bd=2500;   /* 50px */
+    for(var k=0;k<cs.length;k++){
+      var p=map.project(cs[k]);
+      var dd=(p.x-pt.x)*(p.x-pt.x)+(p.y-pt.y)*(p.y-pt.y);
+      if(dd<bd){ bd=dd; best=k; }
+    }
+    return best;
+  }
+
+  /* A RUN THE MAP NEVER HAD. OpenStreetMap is missing whole lines, so
+     rather than send him off to draw on a screenshot, he traces it here
+     with a finger and names it like any other piece. */
+  function penMove(e){
+    if(!drawing) return;
+    var p=[e.lngLat.lng,e.lngLat.lat];
+    if(pen.length){
+      var q=map.project(pen[pen.length-1]);
+      if((q.x-e.point.x)*(q.x-e.point.x)+(q.y-e.point.y)*(q.y-e.point.y) < 36) return;
+    }
+    pen.push(p);
+    try{ map.getSource('paint').setData({type:'FeatureCollection',features: pen.length>1 ?
+      [{type:'Feature',properties:{},geometry:{type:'LineString',coordinates:pen}}] : []}); }catch(x){}
+  }
+
+  function endDraw(keep){
+    document.body.classList.remove('tracing');
+    var b=document.getElementById('draw'); if(b) b.textContent='Draw';
+    var u=document.getElementById('undo'); if(u) u.textContent='Undo';
+    try{ map.dragPan.enable(); map.touchZoomRotate.enable(); }catch(e){}
+    if(keep && pen.length>2){
+      snap();
+      var nf={type:'Feature',properties:{k:'run',d:'blue',fid:++UID},
+              geometry:{type:'LineString',coordinates:pen.slice()}};
+      gj.features.push(nf);
+      queue.splice(at,0,nf.properties.fid);
+      drawing=false; pen=[];
+      try{ map.getSource('paint').setData({type:'FeatureCollection',features:[]}); }catch(e){}
+      refresh(); show();
+      say('Drawn. Now give it a name.');
+      setTimeout(function(){ say(''); },2800);
+      return;
+    }
+    drawing=false; pen=[];
+    try{ map.getSource('paint').setData({type:'FeatureCollection',features:[]}); }catch(e){}
+    say('');
+  }
+
+  /* THE QUEUE IS NOT A CAGE. Tap any line on the map and it becomes the piece
+     you are working on, whether or not it is in the list and even when the
+     list is empty, so anything can be fixed again later. */
+  function pickPiece(e){
+    if(splitting||painting||drawing) return;
+    var hits=[];
+    try{ hits=map.queryRenderedFeatures(
+      [[e.point.x-14,e.point.y-14],[e.point.x+14,e.point.y+14]],{layers:['runs']}); }catch(x){ return; }
+    if(!hits.length) return;
+    var fid=hits[0].properties.fid;
+    var f=byFid(fid); if(!f) return;
+    var k=queue.indexOf(fid);
+    if(k<0){ queue.splice(at,0,fid); k=at; }
+    at=k; show();
+    say('Editing '+(f.properties.n||'that piece')+'. Name it, draw over it, or mark it Not a run.');
+    setTimeout(function(){ say(''); },3200);
+  }
+
+  function brush(e){
+    if(drawing){ penMove(e); return; }
+    if(!painting) return;
+    var k=nearestVertex(e.point);
+    if(k<0) return;
+    if(lo<0||k<lo) lo=k;
+    if(hi<0||k>hi) hi=k;
+    drawPaint();
+  }
+
+  function drawPaint(){
+    var f=byFid(queue[at]); if(!f) return;
+    var cs=f.geometry.coordinates;
+    var seg=(lo>=0&&hi>lo) ? cs.slice(lo,hi+1) : [];
+    var data={type:'FeatureCollection',features: seg.length>1 ?
+      [{type:'Feature',properties:{},geometry:{type:'LineString',coordinates:seg}}] : []};
+    try{ map.getSource('paint').setData(data); }catch(e){}
+  }
+  document.getElementById('save').addEventListener('click',function(){
+    var out={type:'FeatureCollection',features:gj.features.filter(function(f){
+      return !f.properties.__drop; }).map(function(f){
+      var p={}; Object.keys(f.properties).forEach(function(k){ if(k!=='fid'&&k!=='__drop'&&k!=='__sus'&&k!=='_t'&&k!=='_b') p[k]=f.properties[k]; });
+      return {type:'Feature',properties:p,geometry:f.geometry}; })};
+    var blob=new Blob([JSON.stringify(out)],{type:'application/geo+json'});
+    var a=document.createElement('a');
+    a.href=URL.createObjectURL(blob); a.download='vail-lines.geojson';
+    document.body.appendChild(a); a.click(); a.remove();
+    say('Saved. Send me that file and I will fold it in.');
+    setTimeout(function(){ say(''); },4000);
+  });
+
+  fetch('skope-runnames.json?v='+STAMP).then(function(r){ return r.json(); }).then(function(j){
+    NAMES=j.names||[]; ROADS=j.roads||[]; DIFF=j.diff||{}; load(build);
+  }).catch(function(){ say('Could not load skope-runnames.json.'); });
+})();
+</script>
+</body>
+</html>
