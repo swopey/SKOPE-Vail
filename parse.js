@@ -29,6 +29,33 @@
   // riding up the front side, so a bowls day carries the access areas with it.
   var ACCESS = ['Vail Village / Mid-Vail', 'Northeast Bowl'];
 
+  /* THE WAY PEOPLE SAY THE PLACE, not the way the data spells it. His call,
+     2026-12-16: "include the bases, that's huge - Lionshead base, Golden
+     Peak base, Vail Village base, or just lunch in Golden Peak." Two words
+     or one, apostrophe or not, with or without the word base. */
+  var VENUE_SAID = [
+    [/\blion'?s[- ]?head\b/, 'Lionshead'],
+    [/\bmid[- ]?vail\b/, 'Mid-Vail'],
+    [/\beagle'?s?[- ]?nest\b/, "Eagle's Nest"],
+    [/\btwo[- ]?elk\b/, 'Two Elk Lodge'],
+    [/\bwildwood\b/, 'Wildwood Smokehouse'],
+    [/\bbuffalo'?s?\b/, "Buffalo's"],
+    [/\bbelle'?s?[- ]?camp\b/, "Belle's Camp"],
+    [/\bdawg[- ]?haus\b|\bdog[- ]?house\b/, 'The Dawg Haus'],
+    [/\bthe\s+coop\b|\bchicken\s+coop\b/, 'The Coop'],
+    [/\bgame\s*creek\s*club\b/, 'Game Creek Club'],
+    [/\bthe\s+(?:10th|tenth)\b|\b10th\b/, 'The 10th'],
+    [/\bcascade(?:\s+village)?\b/, 'Cascade Village'],
+    [/\bgolden\s*peak\b/, 'Golden Peak'],
+    [/\bvail\s+village\b|\bthe\s+village\b/, 'Vail Village']
+  ];
+  function venueSaid(str) {
+    if (!str) return null;
+    var hit = null;
+    VENUE_SAID.forEach(function (p) { if (!hit && p[0].test(str)) hit = p[1]; });
+    return hit;
+  }
+
   var VENUES = ['Two Elk Lodge', "Buffalo's", "Eagle's Nest", 'Wildwood Smokehouse',
                 'Mid-Vail', 'The 10th', "Belle's Camp", 'The Dawg Haus', 'The Coop',
                 'Game Creek Club', 'Vail Village', 'Lionshead', 'Golden Peak'];
@@ -58,15 +85,19 @@
   function parse(text, opt) {
     opt = opt || {};
     var t = ' ' + text.toLowerCase() + ' ';
-    var req = {band: null, areas: null, start: null, finish: null,
+    var req = {band: null, areas: null, start: null, finish: null, noLunch: false,
                startTime: null, finishBy: null, lunch: null,
                powder: /\bpowder\b|\bpow\b|\bfresh\b|\bsnowed\b/.test(t),
                season: opt.season || 'late', asked: []};
 
     // ability, as the top difficulty they want to see
-    if (/\bdouble black|\bexpert\b|\bextreme\b|\bchutes?\b|\brip it\b|\btear up\b/.test(t)) req.band = 4;
+    /* The words people actually use. "intermediate" is the commonest word
+       on the mountain and carried no ability at all, so the screen fell back
+       to its own default without saying so. */
+    if (/\bdouble black|\bexpert\b|\bextreme\b|\bchutes?\b|\brip it\b|\btear up\b|\bski(?:s)? (?:everything|anything)\b|\ball[- ]mountain\b/.test(t)) req.band = 4;
+    else if (/\b(?:strong|solid|confident|good) skier\b|\badvanced intermediate\b/.test(t)) req.band = 3;
     else if (/\bblacks?\b|\bmoguls?\b|\bbumps?\b|\btrees?\b|\badvanced\b/.test(t)) req.band = 3;
-    else if (/\bblues?\b|\bgroomers?\b|\bcruis/.test(t)) req.band = 2;
+    else if (/\bblues?\b|\bgroomers?\b|\bcruis|\bintermediate\b/.test(t)) req.band = 2;
     else if (/\bgreens?\b|\bbeginner\b|\bfirst[- ]tim|\bnever (skied|been)\b|\blesson\b/.test(t)) req.band = 1;
     // "blues to blacks that are still fun" is a black day, not a blue one
     if (/blues?\s*(to|and|through|up to|into)\s*blacks?/.test(t)) req.band = 3;
@@ -112,24 +143,50 @@
     var by = t.match(/\bby\s+(\d{1,2}[:.]?\d{0,2}\s*(?:am|pm)?|noon)\b/);
     if (!req.finishBy && by) req.finishBy = clock(by[1]);
 
+    /* A PLAIN RANGE IS HOW PEOPLE ACTUALLY WRITE IT.
+       "9am to 3:30pm" carried no finish time at all, because the only shapes
+       read were "done by three" and "by three". He wrote the range, the
+       parser returned nothing, and the screen quietly used its own default
+       finish without saying so. One side must carry an am/pm or a colon, so
+       that a bare "12 to 1" cannot be mistaken for a day. */
+    var RANGE = /\b(\d{1,2}(?::\d{2})?\s*(?:am|pm)?)\s*(?:to|til|till|until|through|thru|-|\u2013|\u2014)\s*(\d{1,2}(?::\d{2})?\s*(?:am|pm)?)\b/;
+    var rng = t.match(RANGE);
+    if (rng && /am|pm|:/.test(rng[0])) {
+      if (!req.startTime) req.startTime = clock(rng[1]);
+      if (!req.finishBy) req.finishBy = clock(rng[2]);
+    }
+
     // lunch: the venue, then the time nearest the word
     // Read the lunch clause ONLY as far as the next clause. Letting it run 60
     // characters swallowed "done at 3:15" and booked lunch for quarter past
     // three, which the planner then dutifully tried to satisfy.
+    /* SAYING NO IS AN ANSWER. Without this the screen would ask about lunch
+       again every time he said he did not want one. */
+    if (/\bno lunch\b|\bskip(?:ping)? lunch\b|\bwithout lunch\b|\bdon'?t want lunch\b|\bno stop\b|\bnot stopping\b|\bski through\b/.test(t)) req.noLunch = true;
     var lunchM = t.match(/\b(lunch|eat|food)\b([^,.;]{0,48})/);
     if (lunchM) {
-      var tail = lunchM[2].replace(FIN, ' '), venue = null;
+      /* THE VENUE IS THE ONE BESIDE THE WORD LUNCH.
+         This searched the whole sentence and then kept the longest name it
+         found anywhere, so "from Vail Village ... lunch at Mid-Vail" booked
+         lunch in Vail Village: the start location won for being the longer
+         word. What follows the word lunch decides it; the rest of the
+         sentence is only a fallback. */
+      var tail = lunchM[2].replace(FIN, ' '), venue = null, vTail = null, vAny = null;
       VENUES.forEach(function (v) {
-        var pat = v.toLowerCase().replace(/[^a-z ]/g, '.?');
-        if (new RegExp('\\b' + pat).test(tail) || new RegExp('\\b' + pat).test(t)) {
-          if (!venue || v.length > venue.length) venue = v;
-        }
+        var re = new RegExp('\\b' + v.toLowerCase().replace(/[^a-z ]/g, '.?'));
+        if (re.test(tail)) { if (!vTail || v.length > vTail.length) vTail = v; }
+        else if (re.test(t)) { if (!vAny || v.length > vAny.length) vAny = v; }
       });
+      /* what he SAID beside the word lunch beats anything spelled exactly
+         elsewhere in the sentence: "have lunch in Lions Head" was landing
+         in Vail Village, because Lions Head matched nothing and the start
+         location did. */
+      venue = venueSaid(tail) || vTail || venueSaid(t) || vAny;
       if (/\btwo ?elk\b/.test(t)) venue = 'Two Elk Lodge';
       if (/\bbase of (vail )?village\b|\bvillage base\b|\bbase\b.{0,12}\bvillage\b/.test(t)) venue = 'Vail Village';
       var lt = tail.match(/\b(\d{1,2}[:.]?\d{0,2}\s*(?:am|pm)?|noon)\b/);
       var when = lt ? clock(lt[1]) : '12:30';
-      if (venue) req.lunch = [venue, when];
+      if (venue && !req.noLunch) req.lunch = [venue, when];
     }
 
     // a run or lift named outright is a PIN and outranks the inferred style
@@ -155,7 +212,7 @@
     if (!req.start) gaps.push('START');
     if (!req.finishBy) gaps.push('FINISH');
     if (!req.band) gaps.push('ABILITY');
-    if (!req.lunch) gaps.push('LUNCH');
+    if (!req.lunch && !req.noLunch) gaps.push('LUNCH');
     return gaps;
   }
 

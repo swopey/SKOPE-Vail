@@ -1,4 +1,4 @@
-/* SKOPE bridge A3 - asks about lunch - 2026-12-16 */
+/* SKOPE bridge A5 - asks about lunch, once - 2026-12-16 */
 /*
   THE BRIDGE. His built screen on the outside, the real planner underneath.
 
@@ -16,7 +16,7 @@
 */
 (function () {
   'use strict';
-  var C, P, PR, READY = false, LAST = null, LIVE = null, DATA = null, TRAILS = null, PENDING = null;
+  var C, P, PR, READY = false, LAST = null, LIVE = null, DATA = null, TRAILS = null, PENDING = null, ASKED = false, LUNCHMISS = null;
 
   var SYM = {e: '●', m: '■', b: '◆', x: '◆◆'};
   var CLS = {easiest: 'e', more: 'm', park: 'm', most: 'b', extreme: 'x',
@@ -338,7 +338,10 @@
     if (!v) return names;
     Object.keys(v).forEach(function (n) {
       var ride = v[n].ride || [];
-      if (!ride.length) return;                 /* the village bases, always reachable */
+      /* THE BASES COUNT. They carry no lift because you ski to them, and
+         skipping them meant the question never offered Vail Village,
+         Lionshead or Golden Peak - which is where he eats. */
+      if (!ride.length) { names.push(n); return; }
       var ok = ride.some(function (p) {
         return !(LIVE && LIVE.count) || LIVE.closedToday.indexOf(p) < 0;
       });
@@ -349,6 +352,7 @@
 
   function askLunch(text) {
     PENDING = text;
+    ASKED = false;
     var w = document.getElementById('daywait');
     if (w) w.remove();
     var ans = document.getElementById('dayans');
@@ -366,10 +370,24 @@
        where you are going to be, what time you are going to do it, it
        matters to the plan." The parser has always known lunch was missing;
        nothing ever asked. One question, once, then the day. */
-    if (PENDING) { text = PENDING + ', ' + text; PENDING = null; }
+    /* THE ANSWER TO "WHERE DO YOU WANT LUNCH" DOES NOT SAY "LUNCH".
+       He answered "Vail Village at noon." Pasted onto the end of his first
+       message that reads as a sentence with no lunch clause in it at all,
+       so the parser found lunch still missing and asked the same question
+       again. The reply IS the lunch clause, so say so when joining it on.
+       And whatever happens, the question is asked once: if the answer still
+       cannot be read, the day gets built without a lunch stop rather than
+       asking a third time. */
+    if (PENDING) {
+      var reply = text;
+      if (!/\b(lunch|eat|food)\b/i.test(reply)) reply = 'lunch ' + reply;
+      text = PENDING + ', ' + reply;
+      PENDING = null;
+      ASKED = true;
+    }
     try {
       var parsed0 = PR.parse(text, {season: 'early'});
-      if (PR.missing(parsed0).indexOf('LUNCH') >= 0) { askLunch(text); return; }
+      if (!ASKED && PR.missing(parsed0).indexOf('LUNCH') >= 0) { askLunch(text); return; }
     } catch (e) { /* if the ask itself breaks, fall through and plan anyway */ }
     try {
       var parsed = PR.parse(text, {season: 'early'});
@@ -408,12 +426,33 @@
         if (shutLines.length) req.closedRuns = (req.closedRuns || []).concat(shutLines);
       }
       plan = P.build(req);
+      /* A LUNCH THAT WILL NOT FIT IS NOT A DEAD DAY.
+         Answer "Mid-Vail around 12:30" and the one chair that reaches it
+         cannot put you there inside the window, so the whole day came back
+         empty and the screen said no legal day fits. Build it without the
+         stop and say which part could not be honoured. */
+      if (!plan && req.lunch) {
+        var noPin = {}; for (var kk in req) noPin[kk] = req[kk];
+        noPin.lunch = null;
+        plan = P.build(noPin);
+        if (plan) {
+          req = noPin;
+          LUNCHMISS = 'I could not fit ' + (parsed.lunch ? parsed.lunch[0] : 'that lunch') +
+            ' at ' + (parsed.lunch ? parsed.lunch[1] : 'that time') +
+            ' into the day, so this one has no lunch stop. Tell me another place or time and I will try again.';
+        }
+      }
       LAST = {req: req, parsed: parsed, plan: plan};
     } catch (e) { err = e.message; }
 
     var w = document.getElementById('daywait');
     if (w) w.remove();
     var ans = document.getElementById('dayans');
+    if (!err && plan && LUNCHMISS && ans) {
+      ans.textContent = LUNCHMISS;
+      reveal('dayans');
+      LUNCHMISS = null;
+    }
     if (err) {
       if (ans) { ans.textContent = 'That broke the planner: ' + err; reveal('dayans'); }
       return;
