@@ -1,4 +1,4 @@
-/* SKOPE map B60 */
+/* SKOPE map B68 */
 /*
   THE LIVE MAP. Faces the way you are going, zoomed in, with the dot and the
   line ahead of you, the way a maps app does.
@@ -225,7 +225,7 @@
   /* THE PLAN, DRAWN. The route source was being created and then never given
      anything, so this screen was satellite and a dot and nothing else. The
      day's runs are pulled out of the map file by name and laid down in order. */
-  var BUILD = 'B60';          /* kept in step with line 1 by the build check */
+  var BUILD = 'B68';          /* kept in step with line 1 by the build check */
   var CUTS = null;            /* the locked cut point for each transition */
   var RUNOUT = null;          /* the shared bottom line into a lift base */
   var LIFTEND = null;         /* which end of each lift is the base */
@@ -509,7 +509,7 @@
 
   function routeFeatures() {
     if (!plan || !LINES) return {type: 'FeatureCollection', features: []};
-    var runsBy = {}, liftsBy = {}, ZBY = {};
+    var runsBy = {}, liftsBy = {}, ZBY = {}, LOCKEDBY = {};
     LINES.features.forEach(function (f) {
       var p = f.properties || {}, g = f.geometry;
       if (!g || g.type !== 'LineString' || g.coordinates.length < 2) return;
@@ -522,6 +522,7 @@
          just never becomes part of a route. */
       else if (p.n && !p.nr) {
         (runsBy[p.n] = runsBy[p.n] || []).push(g.coordinates);
+        if (p.locked) { LOCKEDBY[p.n] = LOCKEDBY[p.n] || {}; LOCKEDBY[p.n][runsBy[p.n].length - 1] = 1; }
         /* B57: the height of each end, baked in from the terrain data, so
            the drawing can tell which way a piece runs. */
         if (p.z0 != null && p.z1 != null) {
@@ -538,7 +539,7 @@
         if (liftsBy[r.pid]) steps.push({kind: 'lift', key: r.pid, geo: liftsBy[r.pid]});
       } else if (r.kind === 'ski' && r.runs) {
         r.runs.forEach(function (run) {
-          if (runsBy[run]) steps.push({kind: 'run', key: run, geo: runsBy[run], z: ZBY[run] || null});
+          if (runsBy[run]) steps.push({kind: 'run', key: run, geo: runsBy[run], z: ZBY[run] || null, lk: LOCKEDBY[run] || null});
         });
       }
     });
@@ -787,12 +788,29 @@
       if (entryPt && eP !== null && st.geo.length > 1) {
         var cur = Math.sqrt(nearOn(st.geo[eP], entryPt).dist);
         if (cur > 20) {
+          /* B63: but not if it costs the other end. This rule was added to
+             stop a long strand beating the short line he drew at Lodgepole.
+             Off the top of Avanti it then did the opposite: it jumped onto
+             the piece of Eagle's Nest Ridge that touches the unload exactly
+             and runs SOUTH, away from Pickeroon, and the drawing covered the
+             difference with a 386 m arm back up the hill. That is the arm he
+             circled. A piece only takes over when it serves BOTH ends better
+             than the one already chosen. */
+          var curExit = exitPt ? Math.sqrt(nearOn(st.geo[eP], exitPt).dist) : 0;
+          var curScore = cur + curExit;
           var bp = null, bd3 = Infinity;
           st.geo.forEach(function (l, p) {
             if (p === eP) return;
             if (typeof climbs === 'function' && climbs(p)) return;
             var dd = Math.sqrt(nearOn(l, entryPt).dist);
-            if (dd <= 8 && dd < bd3) { bd3 = dd; bp = p; }
+            if (dd > 8) return;
+            var mine = st.lk && st.lk[p];
+            var ex = exitPt ? Math.sqrt(nearOn(l, exitPt).dist) : 0;
+            /* a line he drew himself is a deliberate answer for this join,
+               so it wins on reaching the join alone; anything else has to
+               serve both ends better than what is already chosen. */
+            if (!mine && dd + ex >= curScore) return;
+            if (dd < bd3) { bd3 = dd; bp = p; }
           });
           if (bp !== null) { eP = bp; ePos = nearOn(st.geo[bp], entryPt); }
         }
@@ -1530,6 +1548,33 @@
           sB.lines[bi2] = trimmed.length >= 2 ? trimmed : bl;
           break;
         }
+        /* B62: THE RUN WAS FACING THE WRONG WAY.
+           Off the top of Avanti, Eagle's Nest Ridge is drawn 164 m SOUTH
+           while Pickeroon is north, so this join set off from the very point
+           the run starts and ran 386 m back up past the lift. That is the
+           second arm he circled: not a join across a gap, but a stand-in for
+           a run drawn backwards. When the join leaves from where the run
+           BEGINS rather than where it ends, the run is the wrong piece and
+           the join takes its place. */
+        if (sA.kind === 'run' && sA.lines && sA.lines.length === 1) {
+          var only = sA.lines[0];
+          if (only.length > 1) {
+            var rS = only[0], rE = only[only.length - 1];
+            var b0 = bridge[0], b1 = bridge[bridge.length - 1];
+            /* the join is not handed back in a fixed direction, so test both
+               of its ends against where the run begins */
+            var near0 = Math.sqrt(d2(b0, rS)), near1 = Math.sqrt(d2(b1, rS));
+            var bs = near0 <= near1 ? b0 : b1;
+            var dS = Math.min(near0, near1);
+            var dE = Math.sqrt(d2(bs, rE));
+            if (dS < 30 && dE > dS + 60) {
+              var rep = bridge.slice();
+              if (near1 < near0) rep.reverse();
+              sA.lines = [rep];
+              continue;
+            }
+          }
+        }
         var full = bridge.slice();
         if (Math.sqrt(d2(full[0], pA)) > 12) full.unshift(pA);
         out.push({type: 'Feature',
@@ -1538,6 +1583,17 @@
                        off: 0, w: passWidth(), lap: sA.lap, step: g + 1, label: ''}});
         continue;
       }
+      /* B68: NEVER RULE A STRAIGHT LINE ACROSS THE MOUNTAIN.
+         When no real line could be found to bridge a gap, the map drew a
+         dead-straight two-point line instead. One of them ran 581 m beside
+         Columbine, and there were 18 in a single day. He circled two of them
+         and asked what they were: "It's these fucking pieces. What the fuck
+         are these pieces?" They are not runs and they are not his lines.
+         Only a short one survives, closing a seam you could step across;
+         anything longer is a gap in the map data, and a gap should look like
+         a gap rather than be papered over with an invented line. */
+      var ruleLen = Math.sqrt(d2(pA, pB));
+      if (ruleLen > 25) continue;
       out.push({type: 'Feature',
         geometry: {type: 'LineString', coordinates: [pA, pB]},
         properties: {kind: 'run', col: stepColour(sA.lap, laps, sA.within),
@@ -1584,8 +1640,103 @@
         var after = 0, before = 0;
         for (j = bi; j < l.length - 1; j++) after += Math.sqrt(d2(l[j], l[j + 1]));
         for (j = 0; j < bi; j++) before += Math.sqrt(d2(l[j], l[j + 1]));
-        if (after < 12 || after > before) return l;
+        /* B64: trim it however long the overshoot is. The first version
+           refused to cut when the overshoot was longer than the run before
+           it, which is precisely the case that looks worst: Swingsville runs
+           522 m past the bottom of Wildwood. Skiing TO a lift, the point the
+           line comes closest to that lift is where you stop, whatever the
+           proportions. The only guard left is that something is left to
+           draw. */
+        /* B65: ONLY WHEN THE CHAIR IS AT THE END OF THE RUN.
+           B64 dropped this guard, on the strength of a tail count that later
+           turned out to be a bug in the checker, and that is what cut
+           Showboat from 1052 m to 92 m: Showboat's nearest point to the
+           bottom of Game Creek is 92 m in, near its START, because the run
+           loops away and comes back. Cutting there threw the whole run away.
+           A tail is a run that sweeps PAST the chair near its end, so the
+           cut only happens when most of the run is already behind you. */
+        if (after < 12 || before < 25 || after > before) return l;
         return l.slice(0, bi + 1);
+      });
+    });
+
+    /* B61: NO FORKS. Off the top of Avanti, Eagle's Nest Ridge was drawn as
+       two lines leaving the same spot and heading different ways, so the
+       route showed a Y with one arm trailing off to nowhere: the piece he
+       circled by the lift. Where two lines of one step start together and
+       split, only the arm that leads on to the next step is kept. */
+    steps.forEach(function (st, i) {
+      if (st.kind !== 'run' || !st.lines || st.lines.length < 2) return;
+      var nx2 = steps[i + 1];
+      var aim = nx2 ? (nx2.kind === 'lift' ? (nx2.base ? [nx2.base] : null)
+                                           : nx2.geo) : null;
+      if (!aim) return;
+      function endsClose(a, b) {
+        return Math.sqrt(Math.min(d2(a[0], b[0]), d2(a[0], b[b.length - 1]),
+                                  d2(a[a.length - 1], b[0]),
+                                  d2(a[a.length - 1], b[b.length - 1])));
+      }
+      function toAim(l) {
+        var best = Infinity;
+        l.forEach(function (q) {
+          aim.forEach(function (g) {
+            if (typeof g[0] === 'number') { var dd = d2(q, g); if (dd < best) best = dd; }
+            else { var n = nearOn(g, q); if (n.dist < best) best = n.dist; }
+          });
+        });
+        return Math.sqrt(best);
+      }
+      var keep = [], dropped = 0;
+      st.lines.forEach(function (l) {
+        if (!l || l.length < 2) return;
+        var forked = -1;
+        for (var k = 0; k < keep.length; k++) {
+          if (endsClose(l, keep[k]) <= 15) { forked = k; break; }
+        }
+        if (forked < 0) { keep.push(l); return; }
+        /* B65: both leave the same spot, so one of them is a stub - but the
+           one to keep is never the SHORTER one. Judging on aim alone threw
+           away the whole of Showboat, 1045 m of it, because a 92 m scrap by
+           the bottom of Game Creek sat nearer the chair than the run that
+           loops away and comes back. That is what cut Showboat to 92 m. */
+        function lenOf(x) { var L = 0, j; for (j = 1; j < x.length; j++) L += Math.sqrt(d2(x[j - 1], x[j])); return L; }
+        var lenNew = lenOf(l), lenOld = lenOf(keep[forked]);
+        if (toAim(l) < toAim(keep[forked]) && lenNew >= lenOld * 0.9) keep[forked] = l;
+        dropped++;
+      });
+      if (dropped) st.lines = keep;
+    });
+
+    /* B66: EVERY DRAWN RUN GETS THE SAME SMOOTHING AS HIS OWN LINES.
+       Corner easing only ran where pieces were welded together, so a run
+       drawn from a single piece kept whatever hard corners the survey data
+       had: Pika turns 90 degrees below the Avanti unload and Practice
+       Parkway 104. He has asked for this all night: "Smooth out the
+       unnecessary angles. Just smooth it out, just like how every other line
+       is drawn in this entire map." Points are eased a third of the way
+       towards their neighbours only where the line turns more than about ten
+       degrees, so the line stays where it is and only the corners soften.
+       Lift lines are left alone: a terminal really does turn. */
+    steps.forEach(function (st) {
+      if (st.kind !== 'run' || !st.lines) return;
+      st.lines = st.lines.map(function (l) {
+        if (!l || l.length < 5) return l;
+        var pts = l.map(function (p) { return [p[0], p[1]]; }), r, i;
+        for (r = 0; r < 8; r++) {
+          var nxt = pts.map(function (p) { return [p[0], p[1]]; });
+          for (i = 1; i < pts.length - 1; i++) {
+            var a0 = pts[i - 1], b0 = pts[i], c0 = pts[i + 1];
+            var ax = (b0[0] - a0[0]) * 85600, ay = (b0[1] - a0[1]) * 111000;
+            var bx = (c0[0] - b0[0]) * 85600, by = (c0[1] - b0[1]) * 111000;
+            var na = Math.hypot(ax, ay), nb = Math.hypot(bx, by);
+            if (!na || !nb) continue;
+            if ((ax * bx + ay * by) / (na * nb) > 0.985) continue;
+            nxt[i] = [b0[0] + ((a0[0] + c0[0]) / 2 - b0[0]) * 0.34,
+                      b0[1] + ((a0[1] + c0[1]) / 2 - b0[1]) * 0.34];
+          }
+          pts = nxt;
+        }
+        return pts;
       });
     });
 
@@ -1666,6 +1817,36 @@
         geometry: {type: 'LineString', coordinates: e.line},
         properties: {kind: 'run', col: stepColour(e.st.lap, laps, e.st.within),
                      off: 0, w: passWidth(), lap: e.st.lap, step: 0, label: ''}});
+    });
+    /* B67: AND THE JOINS GET SMOOTHED TOO.
+       The easing ran on the runs themselves but not on the join lines the
+       map draws between one step and the next, and those are where the hard
+       corners were: the two right angles he circled below the Avanti unload
+       are joins, not runs. His words: "It isn't reaching two lines." Every
+       drawn piece of a route now gets the same treatment. Lift lines are
+       left alone, because a terminal really does turn. */
+    out.forEach(function (f) {
+      if (!f.properties || f.properties.kind !== 'run') return;
+      var l = f.geometry && f.geometry.coordinates;
+      /* B67: a join is often only three or four points long, and the skip at
+         five points is exactly why the two he circled never got eased. */
+      if (!l || l.length < 3) return;
+      var pts = l.map(function (p) { return [p[0], p[1]]; }), r, i;
+      for (r = 0; r < 8; r++) {
+        var nxt = pts.map(function (p) { return [p[0], p[1]]; });
+        for (i = 1; i < pts.length - 1; i++) {
+          var a0 = pts[i - 1], b0 = pts[i], c0 = pts[i + 1];
+          var ax = (b0[0] - a0[0]) * 85600, ay = (b0[1] - a0[1]) * 111000;
+          var bx = (c0[0] - b0[0]) * 85600, by = (c0[1] - b0[1]) * 111000;
+          var na = Math.hypot(ax, ay), nb = Math.hypot(bx, by);
+          if (!na || !nb) continue;
+          if ((ax * bx + ay * by) / (na * nb) > 0.985) continue;
+          nxt[i] = [b0[0] + ((a0[0] + c0[0]) / 2 - b0[0]) * 0.34,
+                    b0[1] + ((a0[1] + c0[1]) / 2 - b0[1]) * 0.34];
+        }
+        pts = nxt;
+      }
+      f.geometry.coordinates = pts;
     });
     return {type: 'FeatureCollection', features: out};
   }
