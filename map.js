@@ -1,4 +1,4 @@
-/* SKOPE map B68 */
+/* SKOPE map B71 */
 /*
   THE LIVE MAP. Faces the way you are going, zoomed in, with the dot and the
   line ahead of you, the way a maps app does.
@@ -225,7 +225,7 @@
   /* THE PLAN, DRAWN. The route source was being created and then never given
      anything, so this screen was satellite and a dot and nothing else. The
      day's runs are pulled out of the map file by name and laid down in order. */
-  var BUILD = 'B68';          /* kept in step with line 1 by the build check */
+  var BUILD = 'B71';          /* kept in step with line 1 by the build check */
   var CUTS = null;            /* the locked cut point for each transition */
   var RUNOUT = null;          /* the shared bottom line into a lift base */
   var LIFTEND = null;         /* which end of each lift is the base */
@@ -1338,15 +1338,27 @@
          up at the point it reaches it and runs west from there. Each of
          these runs ends within about two metres of the line, so there is
          nothing to invent. */
-      var near = null, nd = Infinity, at = 0;
+      /* B70: PICK THE SHARED LINE UP WHERE YOU FIRST REACH IT.
+         This took whichever endpoint of whichever piece came NEAREST the
+         shared line, so when a second piece of the step already touched it
+         further down, the carry started there and the stretch above was
+         left undrawn. Off Showboat that was the 90 m hole: the run ended,
+         nothing, then the line carried on into Game Creek Express. Every
+         endpoint that reaches the line is a real way on; the one you
+         actually ski is the FIRST, so take the earliest point along it. */
+      var near = null, nd = Infinity, at = ro.line.length;
       st.lines.forEach(function (l) {
         [l[0], l[l.length - 1]].forEach(function (p) {
-          for (var k = 0; k < ro.line.length; k++) {
-            var dh = Math.sqrt(d2(p, ro.line[k]));
-            if (dh < nd) { nd = dh; near = p; at = k; }
+          var bk = -1, bd2 = Infinity, k;
+          for (k = 0; k < ro.line.length; k++) {
+            var dh = d2(p, ro.line[k]);
+            if (dh < bd2) { bd2 = dh; bk = k; }
           }
+          if (bk < 0 || Math.sqrt(bd2) > 40) return;
+          if (bk < at) { at = bk; nd = Math.sqrt(bd2); near = p; }
         });
       });
+      if (near === null) { at = 0; nd = Infinity; }
       /* already runs in under its own name (Game Trail): leave it alone */
       var done = false;
       st.lines.forEach(function (l) {
@@ -1484,6 +1496,13 @@
         } else { gd = d2(pA, pB); }
       }
       var m = Math.sqrt(gd);
+      /* B71: INTO A CHAIR, AIM AT THE TERMINAL. pB was the nearest point on
+         the cable, which can be anywhere along the span, so the join stopped
+         beside the lift instead of at it. */
+      if (sB && sB.kind === 'lift' && sB.base) {
+        var toTerm = Math.sqrt(d2(pA, sB.base));
+        if (toTerm < 700) { pB = sB.base; m = toTerm; }
+      }
       if (!pA || m < 6 || m > 700) continue;
       /* FOLLOW A REAL LINE ACROSS IF THERE IS ONE.
          Post Road and Bear Tree are 74m apart, and the line he drew between
@@ -1532,7 +1551,15 @@
            junction as a little tail. He has circled it twice. Trimming the
            next step back to the arrival point removes it at the source. */
         var arrive = bridge[bridge.length - 1];
-        for (var bi2 = 0; bi2 < sB.lines.length; bi2++) {
+        /* B71: NEVER CUT A LIFT SHORT. The trim below exists for a RUN whose
+           stored line starts a few metres below the junction. Applied to a
+           lift it chopped 38 m off the top of Game Creek Express, so the
+           cable stopped short of its own terminal and the last stretch into
+           the chair was drawn in the lift's colour instead of the run's.
+           He marked both: the cable carries on to the terminal, and that
+           stretch belongs to Showboat. */
+        if (sB.kind === 'lift') { sB.__noTrim = 1; }
+        for (var bi2 = 0; !sB.__noTrim && bi2 < sB.lines.length; bi2++) {
           var bl = sB.lines[bi2];
           if (bl.length < 3) continue;
           var hd = Math.sqrt(d2(bl[0], pB)), tl2 = Math.sqrt(d2(bl[bl.length - 1], pB));
@@ -1576,7 +1603,17 @@
           }
         }
         var full = bridge.slice();
-        if (Math.sqrt(d2(full[0], pA)) > 12) full.unshift(pA);
+        /* B69: the same rule as the one below, reached by the other route.
+           Where the join it found starts well away from the step's own point,
+           prepending that point drew a straight leader across whatever lay
+           between. Off the top of chair 8 that leader was 64 m, because Born
+           Free (top) is stored starting 67 m below the unload and nothing in
+           the data covers the gap. A stride is fine; a leader is an invented
+           line, and the gap is the honest picture. */
+        var lead0 = Math.sqrt(d2(full[0], pA));
+        if (lead0 > 12 && lead0 <= 25) full.unshift(pA);
+        if (full.length < 2) continue;
+        if (full.length === 2 && Math.sqrt(d2(full[0], full[1])) > 25) continue;
         out.push({type: 'Feature',
           geometry: {type: 'LineString', coordinates: full},
           properties: {kind: 'run', col: stepColour(sA.lap, laps, sA.within),
@@ -1655,7 +1692,14 @@
            loops away and comes back. Cutting there threw the whole run away.
            A tail is a run that sweeps PAST the chair near its end, so the
            cut only happens when most of the run is already behind you. */
-        if (after < 12 || before < 25 || after > before) return l;
+        /* B71: the guard above protects a run whose near-approach is a false
+           one, like Showboat, which touches the Game Creek base 92 m in and
+           then loops away for another 960 m. But it also let Dealer's Choice
+           run 71 m past the same chair, because 71 is more than the 56 m
+           before it. A real overshoot is SHORT in its own right, whatever
+           the proportions, so only a long carry-on is treated as the run
+           genuinely going somewhere. */
+        if (after < 12 || before < 25 || (after > before && after > 150)) return l;
         return l.slice(0, bi + 1);
       });
     });
@@ -1686,6 +1730,24 @@
         });
         return Math.sqrt(best);
       }
+      function awayAt(l, P) {
+        var h = Math.sqrt(d2(l[0], P)) <= Math.sqrt(d2(l[l.length - 1], P));
+        var a = h ? l[0] : l[l.length - 1], b = h ? l[1] : l[l.length - 2];
+        var mx = Math.cos(a[1] * Math.PI / 180);
+        var vx = (b[0] - a[0]) * mx, vy = b[1] - a[1], n = Math.hypot(vx, vy);
+        return n ? [vx / n, vy / n] : null;
+      }
+      function carriesOn(a, b) {
+        var pairs = [[a[0], b[0]], [a[0], b[b.length - 1]],
+                     [a[a.length - 1], b[0]], [a[a.length - 1], b[b.length - 1]]];
+        var P = null, bd = Infinity;
+        pairs.forEach(function (p) { var d = d2(p[0], p[1]); if (d < bd) { bd = d; P = p[0]; } });
+        if (!P) return false;
+        var u = awayAt(a, P), v = awayAt(b, P);
+        if (!u || !v) return false;
+        /* opposite directions out of the shared point: one arrives, one leaves */
+        return (u[0] * v[0] + u[1] * v[1]) < -0.34;   /* more than 110 deg apart */
+      }
       var keep = [], dropped = 0;
       st.lines.forEach(function (l) {
         if (!l || l.length < 2) return;
@@ -1694,6 +1756,16 @@
           if (endsClose(l, keep[k]) <= 15) { forked = k; break; }
         }
         if (forked < 0) { keep.push(l); return; }
+        /* B70: A PIECE THAT CARRIES ON IS NOT A FORKED ARM.
+           Two lines touching at a point was taken as a fork, but the last
+           90 m of Showboat touches the rest of Showboat the way any run
+           touches its own next piece: end to start, carrying on the same
+           way. The fork rule then threw it out for being the shorter arm,
+           and the map drew the run, then nothing, then the join into Game
+           Creek Express. That hole is what he kept pointing at.
+           At the point they share, a fork has both pieces setting off the
+           same way; a carry-on has them pointing opposite ways. */
+        if (carriesOn(l, keep[forked])) { keep.push(l); return; }
         /* B65: both leave the same spot, so one of them is a stub - but the
            one to keep is never the SHORTER one. Judging on aim alone threw
            away the whole of Showboat, 1045 m of it, because a 92 m scrap by
