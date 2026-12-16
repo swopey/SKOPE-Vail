@@ -1,4 +1,4 @@
-/* SKOPE map B71 */
+/* SKOPE map B72 */
 /*
   THE LIVE MAP. Faces the way you are going, zoomed in, with the dot and the
   line ahead of you, the way a maps app does.
@@ -225,7 +225,7 @@
   /* THE PLAN, DRAWN. The route source was being created and then never given
      anything, so this screen was satellite and a dot and nothing else. The
      day's runs are pulled out of the map file by name and laid down in order. */
-  var BUILD = 'B71';          /* kept in step with line 1 by the build check */
+  var BUILD = 'B72';          /* kept in step with line 1 by the build check */
   var CUTS = null;            /* the locked cut point for each transition */
   var RUNOUT = null;          /* the shared bottom line into a lift base */
   var LIFTEND = null;         /* which end of each lift is the base */
@@ -1614,6 +1614,19 @@
         if (lead0 > 12 && lead0 <= 25) full.unshift(pA);
         if (full.length < 2) continue;
         if (full.length === 2 && Math.sqrt(d2(full[0], full[1])) > 25) continue;
+        /* B72: A JOIN INTO A CHAIR MUST GET NEARER THE CHAIR.
+           At the bottom of chair 16 the run already arrived 7 m from the
+           base, and then the join set off from that very point and ran 16 m
+           back down the hill. A join that ends further from the terminal
+           than it starts is not taking you to the lift. This is tested on
+           the finished join, after its starting point has been put back on
+           the front: on the two points it had before, both ends sat the
+           same distance out and the rule could not see it. */
+        if (sB && sB.kind === 'lift' && sB.base && full.length > 1) {
+          var jS = Math.sqrt(d2(full[0], sB.base));
+          var jE = Math.sqrt(d2(full[full.length - 1], sB.base));
+          if (jS < 40 && jE > jS + 4) continue;
+        }
         out.push({type: 'Feature',
           geometry: {type: 'LineString', coordinates: full},
           properties: {kind: 'run', col: stepColour(sA.lap, laps, sA.within),
@@ -1631,6 +1644,11 @@
          a gap rather than be papered over with an invented line. */
       var ruleLen = Math.sqrt(d2(pA, pB));
       if (ruleLen > 25) continue;
+      /* B72: and the same for a ruled one. */
+      if (sB && sB.kind === 'lift' && sB.base) {
+        var rS = Math.sqrt(d2(pA, sB.base)), rE = Math.sqrt(d2(pB, sB.base));
+        if (rS < 40 && rE > rS) continue;
+      }
       out.push({type: 'Feature',
         geometry: {type: 'LineString', coordinates: [pA, pB]},
         properties: {kind: 'run', col: stepColour(sA.lap, laps, sA.within),
