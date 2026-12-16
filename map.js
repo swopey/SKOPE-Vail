@@ -1,4 +1,4 @@
-/* SKOPE map B72 */
+/* SKOPE map B73 */
 /*
   THE LIVE MAP. Faces the way you are going, zoomed in, with the dot and the
   line ahead of you, the way a maps app does.
@@ -225,7 +225,7 @@
   /* THE PLAN, DRAWN. The route source was being created and then never given
      anything, so this screen was satellite and a dot and nothing else. The
      day's runs are pulled out of the map file by name and laid down in order. */
-  var BUILD = 'B72';          /* kept in step with line 1 by the build check */
+  var BUILD = 'B73';          /* kept in step with line 1 by the build check */
   var CUTS = null;            /* the locked cut point for each transition */
   var RUNOUT = null;          /* the shared bottom line into a lift base */
   var LIFTEND = null;         /* which end of each lift is the base */
@@ -1921,6 +1921,26 @@
       /* B67: a join is often only three or four points long, and the skip at
          five points is exactly why the two he circled never got eased. */
       if (!l || l.length < 3) return;
+      /* B73: DROP THE SUB-METRE ZIGZAGS.
+         The Meadows turned 125 deg between two legs a metre long. Nobody
+         sees a metre, but the easing below barely moves a point whose
+         neighbours are that close, so the kink survived every pass and sat
+         in the data. A hard turn over two very short legs is noise in the
+         survey, not a corner of the run, and the point goes. */
+      var zz = true, zp;
+      while (zz && l.length > 3) {
+        zz = false;
+        for (zp = 1; zp < l.length - 1; zp++) {
+          var e1 = Math.sqrt(d2(l[zp - 1], l[zp])), e2 = Math.sqrt(d2(l[zp], l[zp + 1]));
+          if (e1 > 4 || e2 > 4) continue;
+          var z1x = l[zp][0] - l[zp - 1][0], z1y = l[zp][1] - l[zp - 1][1];
+          var z2x = l[zp + 1][0] - l[zp][0], z2y = l[zp + 1][1] - l[zp][1];
+          var zn1 = Math.hypot(z1x, z1y), zn2 = Math.hypot(z2x, z2y);
+          if (!zn1 || !zn2) continue;
+          if ((z1x * z2x + z1y * z2y) / (zn1 * zn2) < 0.5) { l.splice(zp, 1); zz = true; break; }
+        }
+      }
+      if (l.length < 3) return;
       var pts = l.map(function (p) { return [p[0], p[1]]; }), r, i;
       for (r = 0; r < 8; r++) {
         var nxt = pts.map(function (p) { return [p[0], p[1]]; });
