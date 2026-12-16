@@ -39,8 +39,6 @@
       if (!f) return;
       var st = norm(f.status);
       var open = mins(f.openTime), close = mins(f.closeTime), now = localMins(f);
-      /* only trust a "closed" reading taken while the lift should have been turning */
-      var inHours = (now !== null && open !== null && close !== null) ? (now >= open && now <= close) : false;
       var rec = {
         pod: p,
         name: f.name,
@@ -51,7 +49,19 @@
         openTime: f.openTime || null,
         closeTime: f.closeTime || null,
         mountain: f.mountain || null,
-        shutForDay: (st === 'closed' && inHours)
+        /* SHUT IS SHUT, WHATEVER THE HOUR.
+           This used to be believed only while the lift should have been
+           turning, so that a reading taken after the lifts stopped could not
+           be mistaken for one that never ran. The cost was worse than the
+           cure: from the moment a lift's closing time passed it came back as
+           available, and a day planned at half four put him in Blue Sky with
+           nothing moving.
+           The feed answers this itself. A lift that RAN today and has since
+           finished reads "Scheduled", not "Closed" - Game Creek, Born Free
+           and Sourdough all did, having stopped at three. "Closed" is the
+           feed saying the lift is not running today at all, and the hour it
+           was read makes no difference to that. */
+        shutForDay: (st === 'closed')
       };
       out.byPod[p] = rec;
       out.count++;
