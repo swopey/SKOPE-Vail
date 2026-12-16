@@ -49,7 +49,13 @@
         openTime: f.openTime || null,
         closeTime: f.closeTime || null,
         mountain: f.mountain || null,
-        /* SHUT IS SHUT, WHATEVER THE HOUR.
+        /* SCHEDULED IS THE METRE STICK - his call, 2026-12-16.
+           A lift counts as part of today only if the feed positively says so:
+           "Open" (turning now) or "Scheduled" (runs today, not this minute).
+           ANYTHING else is shut, including a status we have never seen.
+           Read the other way round - shut only when it says "Closed" - a new
+           or blank status would fall through as available, which is the same
+           shape of mistake that put him in Blue Sky in the first place.
            This used to be believed only while the lift should have been
            turning, so that a reading taken after the lifts stopped could not
            be mistaken for one that never ran. The cost was worse than the
@@ -61,7 +67,7 @@
            and Sourdough all did, having stopped at three. "Closed" is the
            feed saying the lift is not running today at all, and the hour it
            was read makes no difference to that. */
-        shutForDay: (st === 'closed')
+        shutForDay: !(st === 'open' || st === 'scheduled')
       };
       out.byPod[p] = rec;
       out.count++;
