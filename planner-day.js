@@ -135,7 +135,7 @@
     return out;
   }
 
-  function lapOptions(M, node, t, used, cap) {
+  function lapOptions(M, node, t, used, cap, relax) {
     var L1 = D().ops.lap_tier['1'], L2 = D().ops.lap_tier['2'], out = [];
     (M.board[node] || []).forEach(function (pid) {
       var tier = L1.indexOf(pid) >= 0 ? 1 : (L2.indexOf(pid) >= 0 ? 2 : 0);
@@ -143,7 +143,7 @@
       if (t < M.opens(pid) || t > M.closes(pid)) return;
       var top = M.topOf(pid);
       M.lapLines(top, node).forEach(function (back) {
-        if ((used[back.sig] || 0) >= 3) return;
+        if (!relax && (used[back.sig] || 0) >= 3) return;
         var r = M.ride(pid, t);
         out.push({pid: pid, minutes: (r.top - t) + back.minutes, rise: r.rise,
                   runs: back.runs, sig: back.sig, queue: r.queue, tier: tier,
@@ -162,6 +162,90 @@
   // Fill the time between here and the next commitment with laps, rather than
   // standing in a line early or arriving at lunch an hour before you wanted it.
   // This is what turns a sweep into a day.
+  /* HOW MANY TIMES ONE LIFT CAN BE LAPPED IN A DAY.
+     The cap used to be per stretch, so a lift could take three laps before
+     lunch and three more after. Golden Peak T-bar came out with six, which
+     is not a day anyone skis. His words: "No one is doing ten laps on the
+     t-bar if it's even open." The cap now runs across the whole day and
+     scales with how much the lift actually climbs, because a 683ft beginner
+     lift and a 2,000ft gondola are not the same proposition. A low band gets
+     one more, since learning really does mean lapping the same small lift. */
+  function liftDayCap(M, pid) {
+    var pod = (D().pods || {})[pid] || {};
+    var rise = +pod.rise || 0;
+    var cap = rise < 400 ? 2 : (rise < 900 ? 3 : 4);
+    if (M.band <= 2) cap += 1;
+    return cap;
+  }
+  function lapsSoFar(used, pid) { return used['__lift:' + pid] || 0; }
+
+  /* HOW MANY TIMES THE LINE JUST SKIED HAS BEEN SKIED BACK TO BACK.
+     His rule, 2026-12-16: "two of the exact same path down is probably the
+     max... you can return back to it later, but back to back that probably
+     needs to be the max." Three in a row reads as a stuck record even when
+     the run is a good one, and the day already carries a cap of three for
+     the whole day, which is his ceiling. This is only about consecutive. */
+  function tailRepeat(rows) {
+    var last = null, n = 0, i, k;
+    for (i = rows.length - 1; i >= 0; i--) {
+      if (rows[i].kind !== 'ski') continue;
+      k = rows[i].runs.join('>');
+      if (last === null) { last = k; n = 1; }
+      else if (k === last) n++;
+      else break;
+    }
+    return {sig: last, n: n};
+  }
+
+  /* The lap list, with the variety rules let go one tier at a time rather
+     than leaving a skier standing at the bottom of the only open chair. */
+  function pickable(M, here, clock, used, runsOf, liftCap, btb) {
+    return lapOptions(M, here, clock, used).filter(function (L) {
+      return !(btb.n >= 2 && L.runs.join('>') === btb.sig) &&
+             (runsOf[L.pid] || 0) < liftCap &&
+             lapsSoFar(used, L.pid) < liftDayCap(M, L.pid);
+    });
+  }
+
+  /* ONLY WHEN THERE IS NOWHERE ELSE TO GO. Letting go of the variety rules
+     the moment a node ran dry meant the day lapped the same line five times
+     over rather than riding to the next chair, so this is reached only after
+     the search for somewhere else to ski has come back with nothing. */
+  /* IS THIS AN EARLY SEASON MOUNTAIN? Counting the chairs you can actually
+     lap. With the hill open this is twenty-odd and nothing below ever
+     relaxes, so a normal day is untouched; in the first weeks of the season
+     it is two or three and the variety rules have to give. */
+  function thinMountain(M) {
+    var L1 = D().ops.lap_tier['1'], L2 = D().ops.lap_tier['2'], seen = {}, n = 0;
+    Object.keys(M.board || {}).forEach(function (nd) {
+      (M.board[nd] || []).forEach(function (pid) {
+        if (seen[pid]) return;
+        if (L1.indexOf(pid) < 0 && L2.indexOf(pid) < 0) return;
+        seen[pid] = 1; n++;
+      });
+    });
+    return n <= 4;
+  }
+
+  function pickableRelaxed(M, here, clock, used, runsOf, liftCap) {
+    /* THREE OF THE SAME LINE IN A DAY IS THE CEILING AND IT DOES NOT MOVE.
+       It is his own rule and his own audit fails a day that breaks it, so
+       what gives way here is the two-in-a-row rule and the per-lift count,
+       never the three. A day on one chair therefore gets shorter rather
+       than turning into the same line ten times over. */
+    var tiers = [
+      function (L) { return (runsOf[L.pid] || 0) < liftCap &&
+                            lapsSoFar(used, L.pid) < liftDayCap(M, L.pid); },
+      function (L) { return (runsOf[L.pid] || 0) < liftCap; },
+      function () { return true; }
+    ];
+    for (var i = 0; i < tiers.length; i++) {
+      var out = lapOptions(M, here, clock, used).filter(tiers[i]);
+      if (out.length) return out;
+    }
+    return [];
+  }
+
   function stretch(M, node, clock, until, used, rows, rise, returnTo, liftCap, pack) {
     liftCap = liftCap || 3;
     // The fill was lapping every spare minute, which is the all-out day his own
@@ -171,7 +255,17 @@
     if (share < 1 && until > clock) until = clock + (until - clock) * share;
     var here = node, runsOf = {}, guard = 0;
     while (guard++ < 60) {
-      var avail = lapOptions(M, here, clock, used).filter(function (L) { return (runsOf[L.pid] || 0) < liftCap; });
+      /* VARIETY BENDS, IT DOES NOT SNAP. His rule, 2026-12-16: "that repeat
+         rule is going to have to break whenever there's only so much open in
+         the season, like the first couple of weeks when it's one run open
+         essentially. Don't just completely forget how to work."
+         So the caps are preferences, tried hardest first and let go one at a
+         time, and only when the alternative is standing still: first the two
+         in a row, then the three in a day, then the per-lift count. With a
+         mountain's worth of terrain open, nothing past the first tier is ever
+         reached and the day looks exactly as it did. */
+      var btb = tailRepeat(rows);
+      var avail = pickable(M, here, clock, used, runsOf, liftCap, btb);
       if (!avail.length) {
         // IF THERE IS NOTHING TO LAP WHERE YOU STAND, GO WHERE THERE IS. Two
         // Elk sits on top of Sourdough and no lift boards there, so a fill that
@@ -181,7 +275,7 @@
           if (nd === here) continue;
           var tr = travel(M, here, nd, clock);
           if (!tr || !tr.moves.length) continue;
-          if (!lapOptions(M, nd, clock + tr.minutes, used).filter(function (L) { return (runsOf[L.pid] || 0) < liftCap; }).length) continue;
+          if (!pickable(M, nd, clock + tr.minutes, used, runsOf, liftCap, btb).length) continue;
           var back = 0;
           if (returnTo) {
             var rb = M.hop(nd, returnTo);
@@ -191,20 +285,44 @@
           if (clock + tr.minutes + back > until) continue;
           if (!best || tr.minutes < best.m) best = {m: tr.minutes, nd: nd, moves: tr.moves};
         }
-        if (!best) break;
+        if (!best) {
+          /* nowhere else to ski: on a thin mountain the caps give way */
+          if (!thinMountain(M)) break;
+          avail = pickableRelaxed(M, here, clock, used, runsOf, liftCap);
+          if (!avail.length) break;
+          var placedR = false;
+          for (var ri = 0; ri < avail.length; ri++) {
+            var LR = avail[ri];
+            if (clock + LR.minutes > until) continue;
+            runsOf[LR.pid] = (runsOf[LR.pid] || 0) + 1;
+            used['__lift:' + LR.pid] = lapsSoFar(used, LR.pid) + 1;
+            rows.push({kind: 'lift', pid: LR.pid, at: clock, rise: LR.rise, queue: LR.queue, lap: true});
+            clock += LR.minutes - LR.back;
+            rows.push({kind: 'ski', runs: LR.runs, at: clock});
+            clock += LR.back;
+            rise += LR.rise;
+            used[LR.sig] = (used[LR.sig] || 0) + 1;
+            placedR = true;
+            break;
+          }
+          if (!placedR) break;
+          continue;
+        }
         best.moves.forEach(function (mv) {
           if (mv.kind === 'lift') { rows.push({kind: 'lift', pid: mv.pid, at: clock, rise: mv.rise, access: true}); rise += mv.rise; }
           else rows.push({kind: 'ski', runs: mv.runs, at: clock});
           clock += mv.minutes;
         });
         here = best.nd;
-        avail = lapOptions(M, here, clock, used).filter(function (L) { return (runsOf[L.pid] || 0) < liftCap; });
+        btb = tailRepeat(rows);
+        avail = pickable(M, here, clock, used, runsOf, liftCap, btb);
       }
       var placed = false;
       for (var i = 0; i < avail.length; i++) {
         var L = avail[i];
         if (clock + L.minutes <= until) {
           runsOf[L.pid] = (runsOf[L.pid] || 0) + 1;
+          used['__lift:' + L.pid] = lapsSoFar(used, L.pid) + 1;
           rows.push({kind: 'lift', pid: L.pid, at: clock, rise: L.rise, queue: L.queue, lap: true});
           clock += L.minutes - L.back;
           rows.push({kind: 'ski', runs: L.runs, at: clock});
@@ -372,7 +490,14 @@
     var t0 = mins(req.startTime || '08:30');
     var start = C.place(req.start), finish = C.place(req.finish || req.start);
     var pins = {lunch: null, lunchMin: req.lunchMin || 40};
-    if (req.lunch) pins.lunch = [req.lunch[0], mins(req.lunch[1])];
+    /* A LUNCH THE MOUNTAIN DOES NOT SERVE IS NOT A REASON TO THROW.
+       Anything that was not a [venue, time] pair for a venue we actually
+       carry went straight through to ops.venues[...] and died on .ride,
+       and the screen showed "that broke the planner" instead of a day. */
+    if (req.lunch && req.lunch.length === 2 &&
+        D().ops.venues[req.lunch[0]] && D().ops.venues[req.lunch[0]].ride) {
+      pins.lunch = [req.lunch[0], mins(req.lunch[1])];
+    }
 
     var liftSet = {}, A = AREAS();
     if (req.lifts) req.lifts.forEach(function (p) { liftSet[p] = 1; });
@@ -495,9 +620,22 @@
       // USE THE WHOLE DAY. He skis first chair to last chair (USER-07), so a
       // sweep that runs out of lifts at half twelve is not the day he asked for.
       if (req.finishBy) {
-        var home0 = travel(M, node, finish, c);
-        if (home0) {
-          var st2 = stretch(M, node, c, mins(req.finishBy) - home0.minutes, seenPaths(rws), rws, 0);
+        /* MEASURE THE WAY HOME FROM WHERE YOU END UP, NOT WHERE YOU STARTED.
+           The time to get home was read ONCE, from wherever the sweep had
+           left him, and that whole amount was held back. The stretch then
+           usually finished somewhere much closer to the village, so the
+           real trip home was a fraction of what had been reserved and the
+           difference was simply lost. Asked for half three, the day came
+           back at quarter to three with Avanti still turning for another
+           three quarters of an hour. Stretch, see where that leaves you,
+           measure the way home again, and use whatever is still going. */
+        for (var pass = 0; pass < 4; pass++) {
+          var home0 = travel(M, node, finish, c);
+          if (!home0) break;
+          var budget = mins(req.finishBy) - home0.minutes;
+          if (budget <= c + 1) break;
+          var st2 = stretch(M, node, c, budget, seenPaths(rws), rws, 0);
+          if (!st2 || st2.clock <= c + 1) break;
           c = st2.clock; rise += st2.rise; node = st2.node;
         }
       }
