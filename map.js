@@ -1,4 +1,4 @@
-/* SKOPE map B44 */
+/* SKOPE map B54 */
 /*
   THE LIVE MAP. Faces the way you are going, zoomed in, with the dot and the
   line ahead of you, the way a maps app does.
@@ -225,7 +225,7 @@
   /* THE PLAN, DRAWN. The route source was being created and then never given
      anything, so this screen was satellite and a dot and nothing else. The
      day's runs are pulled out of the map file by name and laid down in order. */
-  var BUILD = 'B44';          /* kept in step with line 1 by the build check */
+  var BUILD = 'B54';          /* kept in step with line 1 by the build check */
   var CUTS = null;            /* the locked cut point for each transition */
   var RUNOUT = null;          /* the shared bottom line into a lift base */
   var LIFTEND = null;         /* which end of each lift is the base */
@@ -800,7 +800,14 @@
     var tipBy = {};
     LINES.features.forEach(function (f) {
       var p = f.properties || {}, g = f.geometry;
-      var m = /^(Bottom|Top) of (#\d+)$/.exec(p.n || '');
+      /* B49: A TIP CAN NAME WHERE IT GOES. Off one lift top he skis more than
+         one run, and he drew a line for each: off 15 there is one to Game
+         Trail and another to Cub's Way and Simba, and the same off 19 and off
+         26. Six lines, not three, and not two versions of three. So a piece
+         may be named "Top of #15 > Game Trail", and the run names after the
+         ">" say which steps it belongs to, separated by "|". A piece with no
+         ">" still works the old way and serves any run off that lift. */
+      var m = /^(Bottom|Top) of (#\d+)\s*(?:>\s*(.*\S))?$/.exec(p.n || '');
       if (!m || !g || g.type !== 'LineString' || g.coordinates.length < 2) return;
       var pod = null;
       LINES.features.forEach(function (q) {
@@ -809,7 +816,7 @@
       });
       if (!pod) return;
       tipBy[pod] = tipBy[pod] || {Bottom: [], Top: []};
-      tipBy[pod][m[1]].push(g.coordinates);
+      tipBy[pod][m[1]].push({line: g.coordinates, to: m[3] ? m[3].split('|') : null});
     });
 
     function nearestEnd(lines, pt) {
@@ -836,31 +843,234 @@
          15 going up to the junction and straight back down for Game Trail.
          A tip that does not reach this run is left out, and the join is
          drawn normally instead. */
-      function tipFits(l, own) {
-        if (!own || own.length < 2) return true;
+      /* B45: a bottom piece can leave the run part way down, not only at
+         its very end. Golden Peak Terrain Park and Flap Jack both do that,
+         so comparing the tip against the run's two END points alone threw
+         them away and the straight line came back. Measure against the
+         whole run instead. */
+      function tipNear(l, own) {
+        if (!own || own.length < 2) return 0;
         var near = Infinity;
         [l[0], l[l.length - 1]].forEach(function (q) {
-          [own[0], own[own.length - 1]].forEach(function (r) {
-            var dd = Math.sqrt(d2(q, r));
-            if (dd < near) near = dd;
-          });
+          var n = nearOn(own, q);
+          var dd = Math.sqrt(n.dist);
+          if (dd < near) near = dd;
         });
-        return near <= 60;
+        return near;
+      }
+      function tipFits(l, own) { return tipNear(l, own) <= 130; }
+      /* B48: ONE PIECE PER LIFT PER STEP, THE ONE THAT GOES WHERE THIS STEP
+         GOES. He drew a separate line off each lift top for each run he
+         skis off it: off the top of 15 there is one to Game Trail and
+         another to Cub's Way, and the same off 19 and off 26. They are not
+         two versions of one line, they are different lines for different
+         runs. Every piece that merely FIT was being drawn, so a step down
+         Game Trail also got the Cub's Way line hung on it, and the three
+         lift tops at the Eagle's Nest junction came out as a knot of six
+         lines. Keep the single piece that comes closest to the run this
+         step actually skis, and leave the others for the steps they
+         belong to. */
+      function bestTip(list, own, runName) {
+        var named = [], loose = [];
+        list.forEach(function (t) {
+          if (!t.to) { loose.push(t); return; }
+          if (t.to.indexOf(runName) >= 0) named.push(t);
+        });
+        /* a piece that names this run wins outright; one that names other
+           runs is not for this step and is never drawn on it. */
+        var use = named.length ? named : loose;
+        var best = null, bd = Infinity;
+        use.forEach(function (t) {
+          var d = tipNear(t.line, own);
+          if (d <= 130 && d < bd) { bd = d; best = t.line; }
+        });
+        if (!best) return [];
+        /* B50: DO NOT TRIM A PIECE HE DREW FOR THIS EXACT RUN. Trimming is
+           for a piece that was hung on a run it was not drawn for and so
+           doubles it. A piece whose name says this run is already the line
+           he drew to ski it, and the stretch of it that lies along the run
+           is part of what he drew. Cutting that off left his top of 15 to
+           Cub's Way as a stump. His own words: do not smooth, trim, snap,
+           re-trace or move. */
+        if (named.length) return [best];
+        best = trimTip(best, own);
+        return best ? [best] : [];
+      }
+      /* AND STOP IT WHERE IT MEETS THE RUN. Off the top of 26 his piece runs
+         down Eagle's Nest Ridge, and Eagle's Nest Ridge is also the run of
+         that step, so the stretch they share was drawn twice: two lines side
+         by side closing back together, the lens shape in the middle of the
+         junction. The tip's job is to get from the chair to the run. Once it
+         is on the run, the run takes over. So the parts of it that already
+         lie on the run are cut off both ends, and a piece that lies on the
+         run end to end is dropped: it adds nothing. */
+      function trimTip(l, own) {
+        if (!own || own.length < 2 || l.length < 2) return l;
+        var ON = 12, i, first = -1, last = -1;
+        for (i = 0; i < l.length; i++) {
+          if (Math.sqrt(nearOn(own, l[i]).dist) > ON) {
+            if (first < 0) first = i;
+            last = i;
+          }
+        }
+        if (first < 0) return null;
+        var a = Math.max(0, first - 1), b = Math.min(l.length - 1, last + 1);
+        return b - a >= 1 ? l.slice(a, b + 1) : null;
+      }
+      /* B51: ONE SMOOTH LINE WHERE HIS PIECE MEETS THE RUN.
+         His piece and the run were drawn as two separate lines, so wherever
+         they met you got the run carrying on past the meeting point as a
+         little tail, and a gap between the two. He has circled that three
+         times. Now the run is cut back to the point his line reaches, and
+         his line's end is put at the front of it, so the two read as one
+         line with nothing hanging off and nothing missing. */
+      function stitch(own, tip, tipFirst) {
+        if (!own || own.length < 2 || !tip || tip.length < 2) return own;
+        var e0 = nearOn(own, tip[0]), e1 = nearOn(own, tip[tip.length - 1]);
+        var join = e0.dist <= e1.dist ? tip[0] : tip[tip.length - 1];
+        var n = e0.dist <= e1.dist ? e0 : e1;
+        if (Math.sqrt(n.dist) > 90) return own;
+        var cut, kept;
+        if (tipFirst) {
+          cut = own.slice(n.i + 1);
+          cut.unshift(n.pt);
+          kept = cut;
+        } else {
+          kept = own.slice(0, n.i + 1);
+          kept.push(n.pt);
+        }
+        var L = 0, z;
+        for (z = 1; z < kept.length; z++) L += Math.sqrt(d2(kept[z - 1], kept[z]));
+        var L0 = 0;
+        for (z = 1; z < own.length; z++) L0 += Math.sqrt(d2(own[z - 1], own[z]));
+        /* never eat the run: if clipping would take more than a third of it,
+           leave the run alone and just close the gap. */
+        if (L < L0 * 0.66) kept = own.slice();
+        /* B53: FILL THE GAP WITH A REAL LINE, NEVER A STRAIGHT RULE.
+           His top of 15 to Game Trail ends at the junction, and Game Trail
+           itself starts 124m further down, so welding the two end to end
+           ruled a straight line across that and left a kink where it set
+           off. There is a surveyed line over those 124m, the tail of
+           Eagle's Nest Ridge, so the stretch of it between the two is
+           dropped in and the whole thing reads as one line. */
+        var end = tipFirst ? kept[0] : kept[kept.length - 1];
+        var gapM = Math.sqrt(d2(end, join));
+        if (gapM > 15) {
+          var fill = null, fbest = Infinity;
+          LINES.features.forEach(function (f) {
+            var pr2 = f.properties || {}, g2 = f.geometry;
+            if (!g2 || g2.type !== 'LineString' || g2.coordinates.length < 2) return;
+            if (pr2.k === 'lift' || pr2.nr) return;
+            if ((pr2.n || '').indexOf('Top of #') === 0) return;
+            var l2 = g2.coordinates;
+            var na = nearOn(l2, join), nb = nearOn(l2, end);
+            var da = Math.sqrt(na.dist), db = Math.sqrt(nb.dist);
+            if (da > 25 || db > 25) return;
+            var cut2 = sliceLine(l2, na, nb);
+            if (!cut2 || cut2.length < 2) return;
+            var cl = 0, y;
+            for (y = 1; y < cut2.length; y++) cl += Math.sqrt(d2(cut2[y - 1], cut2[y]));
+            if (cl > gapM * 1.6 + 25) return;
+            if (da + db < fbest) { fbest = da + db; fill = cut2; }
+          });
+          if (fill) {
+            if (Math.sqrt(d2(fill[0], join)) > Math.sqrt(d2(fill[fill.length - 1], join))) fill.reverse();
+            if (tipFirst) kept = fill.concat(kept);
+            else kept = kept.concat(fill);
+          }
+        }
+        if (tipFirst) {
+          if (Math.sqrt(d2(kept[0], join)) > 1) kept.unshift(join);
+        } else {
+          if (Math.sqrt(d2(kept[kept.length - 1], join)) > 1) kept.push(join);
+        }
+        return kept;
+      }
+      /* B52: AND ROUND THE SEAM. Joining his piece to the run end to end
+         still left a visible notch where the two changed direction, which is
+         the kink he circled on 1, 2 and 5. So the two are merged into ONE
+         line rather than drawn as two strokes, and the handful of points
+         around the seam get a couple of Chaikin passes, which is the same
+         rounding every other corner on his lines has had. */
+      /* B54: TAKE THE KINKS OUT, LEAVE THE LINE WHERE IT IS.
+         Rounding a window around the join kept either doing nothing or
+         putting a new wobble in. This does the one thing he asked for: it
+         looks at every point on the finished line, and only where the line
+         turns more than ten degrees does it ease that point a third of the
+         way towards the middle of its two neighbours. Eight passes. A point
+         on a straight or gently curving stretch is never touched, the line
+         stays where he drew it, and a zigzag cannot survive it. */
+      function unkink(line) {
+        if (line.length < 5) return line;
+        var pts = line.map(function (p) { return [p[0], p[1]]; }), r, i;
+        for (r = 0; r < 8; r++) {
+          var next = pts.map(function (p) { return [p[0], p[1]]; });
+          for (i = 1; i < pts.length - 1; i++) {
+            var a0 = pts[i - 1], b0 = pts[i], c0 = pts[i + 1];
+            var ax = (b0[0] - a0[0]) * 85600, ay = (b0[1] - a0[1]) * 111000;
+            var bx = (c0[0] - b0[0]) * 85600, by = (c0[1] - b0[1]) * 111000;
+            var na = Math.hypot(ax, ay), nb = Math.hypot(bx, by);
+            if (!na || !nb) continue;
+            var cs = (ax * bx + ay * by) / (na * nb);
+            if (cs > 0.985) continue;                 /* already under ~10 deg */
+            next[i] = [b0[0] + ((a0[0] + c0[0]) / 2 - b0[0]) * 0.34,
+                       b0[1] + ((a0[1] + c0[1]) / 2 - b0[1]) * 0.34];
+          }
+          pts = next;
+        }
+        return pts;
+      }
+      function weld(own, tip, tipFirst) {
+        var t = tip.slice();
+        var endNear = Math.sqrt(nearOn(own, t[0]).dist) <= Math.sqrt(nearOn(own, t[t.length - 1]).dist);
+        /* the end of his piece that meets the run has to be the one that
+           touches it in the merged line */
+        if (tipFirst ? endNear : !endNear) t.reverse();
+        var out = tipFirst ? t.concat(own) : own.concat(t);
+        var seam = tipFirst ? t.length - 1 : own.length - 1;
+        var clean = [out[0]], z;
+        for (z = 1; z < out.length; z++) {
+          if (d2(out[z], clean[clean.length - 1]) > 1) clean.push(out[z]);
+          else if (z <= seam) seam--;
+        }
+        /* and take out any backtrack the join made: where his line's end and
+           the point it meets on the run sit a few metres apart sideways, the
+           merged line jinks left then right again. That little Z is the step
+           he circled. Drop the points that double back before rounding. */
+        var pass, z2;
+        for (pass = 0; pass < 4; pass++) {
+          var cut = false;
+          for (z2 = Math.max(1, seam - 6); z2 < Math.min(clean.length - 1, seam + 7); z2++) {
+            var ax = clean[z2][0] - clean[z2 - 1][0], ay = clean[z2][1] - clean[z2 - 1][1];
+            var bx = clean[z2 + 1][0] - clean[z2][0], by = clean[z2 + 1][1] - clean[z2][1];
+            var na = Math.hypot(ax, ay), nb = Math.hypot(bx, by);
+            if (!na || !nb) continue;
+            if ((ax * bx + ay * by) / (na * nb) < -0.17) {   /* turns more than 100 deg */
+              clean.splice(z2, 1);
+              if (z2 <= seam) seam--;
+              cut = true;
+              break;
+            }
+          }
+          if (!cut) break;
+        }
+        return unkink(clean);
       }
       /* running out to the chair */
       if (nx && nx.kind === 'lift' && tipBy[nx.key] && tipBy[nx.key].Bottom.length) {
-        var fitB = tipBy[nx.key].Bottom.filter(function (l) { return tipFits(l, st.lines[0]); });
+        var fitB = bestTip(tipBy[nx.key].Bottom, st.lines[0], st.key);
         if (fitB.length) {
-          fitB.forEach(function (l) { st.lines.push(l.slice()); });
+          st.lines[0] = weld(stitch(st.lines[0], fitB[0], false), fitB[0], false);
           bridged[i] = 1;
         }
       }
       /* starting off the top of the chair */
       if (prev && prev.kind === 'lift' && tipBy[prev.key] && tipBy[prev.key].Top.length) {
         var own = st.lines[0];
-        var fitT = tipBy[prev.key].Top.filter(function (l) { return tipFits(l, own); });
+        var fitT = bestTip(tipBy[prev.key].Top, own, st.key);
         if (fitT.length) {
-          fitT.forEach(function (l) { st.lines.push(l.slice()); });
+          st.lines[0] = weld(stitch(st.lines[0], fitT[0], true), fitT[0], true);
+          own = st.lines[0];
           bridged[i - 1] = 1;
           /* CLOSE THE LAST FEW METRES ONTO THE RUN ITSELF.
              His named Top of #2 pieces sit 18m from where Eagle's Nest Ridge
@@ -896,11 +1106,11 @@
       if (st.kind !== 'lift' || !nx || nx.kind !== 'lift') return;
       var t1 = tipBy[st.key], t2 = tipBy[nx.key];
       if (t1 && t1.Top.length) {
-        t1.Top.forEach(function (l) { tipExtra.push({line: l.slice(), st: st}); });
+        t1.Top.forEach(function (t) { tipExtra.push({line: t.line.slice(), st: st}); });
         bridged[i] = 1;
       }
       if (t2 && t2.Bottom.length) {
-        t2.Bottom.forEach(function (l) { tipExtra.push({line: l.slice(), st: st}); });
+        t2.Bottom.forEach(function (t) { tipExtra.push({line: t.line.slice(), st: st}); });
         bridged[i] = 1;
       }
     });
@@ -1104,9 +1314,15 @@
         if (!cut || cut.length < 2) return;
         var len = 0, z;
         for (z = 0; z < cut.length - 1; z++) len += Math.sqrt(d2(cut[z], cut[z + 1]));
-        /* a sensible way round, not three times the distance */
-        if (len > m * 1.4 + 30) return;
-        var score = da + db;
+        /* a sensible way round, not three times the distance.
+           B47: unless it is one of HIS pieces. Getting from the bottom of
+           GS Alley onto Ruder's Run means skating up the Golden Peak
+           Terrain Park cat track and coming back out of it, which is 223m
+           across a 112m gap. He drew that himself. A piece carrying
+           locked=1 is his line, so the length rule does not apply to it. */
+        if (!pr.locked && len > m * 1.4 + 30) return;
+        /* and when one of his own lines reaches both ends, it wins. */
+        var score = da + db - (pr.locked ? 1000 : 0);
         if (score < bbest) { bbest = score; bridge = cut; }
       });
       if (bridge) {
