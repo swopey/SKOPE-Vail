@@ -1,4 +1,4 @@
-/* SKOPE map B56 */
+/* SKOPE map B57 */
 /*
   THE LIVE MAP. Faces the way you are going, zoomed in, with the dot and the
   line ahead of you, the way a maps app does.
@@ -225,7 +225,7 @@
   /* THE PLAN, DRAWN. The route source was being created and then never given
      anything, so this screen was satellite and a dot and nothing else. The
      day's runs are pulled out of the map file by name and laid down in order. */
-  var BUILD = 'B56';          /* kept in step with line 1 by the build check */
+  var BUILD = 'B57';          /* kept in step with line 1 by the build check */
   var CUTS = null;            /* the locked cut point for each transition */
   var RUNOUT = null;          /* the shared bottom line into a lift base */
   var LIFTEND = null;         /* which end of each lift is the base */
@@ -509,7 +509,7 @@
 
   function routeFeatures() {
     if (!plan || !LINES) return {type: 'FeatureCollection', features: []};
-    var runsBy = {}, liftsBy = {};
+    var runsBy = {}, liftsBy = {}, ZBY = {};
     LINES.features.forEach(function (f) {
       var p = f.properties || {}, g = f.geometry;
       if (!g || g.type !== 'LineString' || g.coordinates.length < 2) return;
@@ -520,7 +520,15 @@
          T-bar is one. His ruling: "keep it for legality but don't highlight
          it." It stays in this file and keeps drawing faint underneath; it
          just never becomes part of a route. */
-      else if (p.n && !p.nr) { (runsBy[p.n] = runsBy[p.n] || []).push(g.coordinates); }
+      else if (p.n && !p.nr) {
+        (runsBy[p.n] = runsBy[p.n] || []).push(g.coordinates);
+        /* B57: the height of each end, baked in from the terrain data, so
+           the drawing can tell which way a piece runs. */
+        if (p.z0 != null && p.z1 != null) {
+          ZBY[p.n] = ZBY[p.n] || [];
+          ZBY[p.n][runsBy[p.n].length - 1] = [p.z0, p.z1];
+        }
+      }
     });
 
     /* the day as a flat list of steps, each with the lines it could be on */
@@ -530,7 +538,7 @@
         if (liftsBy[r.pid]) steps.push({kind: 'lift', key: r.pid, geo: liftsBy[r.pid]});
       } else if (r.kind === 'ski' && r.runs) {
         r.runs.forEach(function (run) {
-          if (runsBy[run]) steps.push({kind: 'run', key: run, geo: runsBy[run]});
+          if (runsBy[run]) steps.push({kind: 'run', key: run, geo: runsBy[run], z: ZBY[run] || null});
         });
       }
     });
@@ -771,10 +779,48 @@
          piece shouldn't be highlighted if you're going to Vail Village."
          You finish a run at a lift, so among the pieces that start where you
          join, take the one whose far end lands nearest a lift base. */
+      /* B57: YOU CANNOT SKI UPHILL. His rule, in his words: "that upper
+         piece that keeps getting lit up is coming from Lionshead to Vail
+         Village, and you can't access it once you get below it." Where the
+         terrain height of both ends is known, a piece whose far end is
+         ABOVE the end you join is a climb, so it is never drawn. The last
+         stretch of Vail Village Catwalk back to Gondola One is the case he
+         named: you arrive at 2548 m, the right piece drops to 2510 m, the
+         wrong one rises to 2591 m. This is a rule, not a preference. */
+      function climbs(p) {
+        if (!st.z || !st.z[p] || !entryPt) return false;
+        var l = st.geo[p], z = st.z[p];
+        var dS = d2(entryPt, l[0]), dE = d2(entryPt, l[l.length - 1]);
+        var zNear = dS <= dE ? z[0] : z[1], zFar = dS <= dE ? z[1] : z[0];
+        return zFar > zNear + 10;
+      }
+      if (entryPt && st.geo.length > 1) {
+        var legal = [];
+        st.geo.forEach(function (l, p) { if (!climbs(p)) legal.push(p); });
+        if (legal.length && legal.length < st.geo.length) {
+          if (eP !== null && legal.indexOf(eP) < 0) {
+            var bz = Infinity, pz = null;
+            legal.forEach(function (p) {
+              var dd = nearOn(st.geo[p], entryPt).dist;
+              if (dd < bz) { bz = dd; pz = p; }
+            });
+            if (pz !== null) { eP = pz; ePos = nearOn(st.geo[pz], entryPt); }
+          }
+          if (xP !== null && legal.indexOf(xP) < 0 && exitPt) {
+            var bz2 = Infinity, pz2 = null;
+            legal.forEach(function (p) {
+              var dd = nearOn(st.geo[p], exitPt).dist;
+              if (dd < bz2) { bz2 = dd; pz2 = p; }
+            });
+            if (pz2 !== null) { xP = pz2; xPos = nearOn(st.geo[pz2], exitPt); }
+          }
+        }
+      }
+
       if (!exitPt && entryPt && eP !== null && st.geo.length > 1 && LIFTEND) {
         var tie = [];
         st.geo.forEach(function (l, p) {
-          if (Math.sqrt(nearOn(l, entryPt).dist) <= 30) tie.push(p);
+          if (Math.sqrt(nearOn(l, entryPt).dist) <= 30 && !climbs(p)) tie.push(p);
         });
         if (tie.length > 1) {
           var pickP = null, pickB = Infinity;
