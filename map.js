@@ -1,4 +1,4 @@
-/* SKOPE map B54 */
+/* SKOPE map B55 */
 /*
   THE LIVE MAP. Faces the way you are going, zoomed in, with the dot and the
   line ahead of you, the way a maps app does.
@@ -225,7 +225,7 @@
   /* THE PLAN, DRAWN. The route source was being created and then never given
      anything, so this screen was satellite and a dot and nothing else. The
      day's runs are pulled out of the map file by name and laid down in order. */
-  var BUILD = 'B54';          /* kept in step with line 1 by the build check */
+  var BUILD = 'B55';          /* kept in step with line 1 by the build check */
   var CUTS = null;            /* the locked cut point for each transition */
   var RUNOUT = null;          /* the shared bottom line into a lift base */
   var LIFTEND = null;         /* which end of each lift is the base */
@@ -1380,25 +1380,68 @@
        decides the fan is now how many pieces occupy that stretch of ground,
        whatever step each belongs to. Same rule he set at the start: the more
        lines share a stretch, the thinner each one, so they all fit. */
-    var where = {};
-    function groundKey(line) {
-      function r(p) { return p[0].toFixed(4) + ',' + p[1].toFixed(4); }
-      var a = r(line[0]), b = r(line[line.length - 1]);
-      var m = r(line[Math.floor(line.length / 2)]);
-      return (a < b ? a + '|' + b : b + '|' + a) + '|' + m;
+    /* WHICH PIECES SHARE GROUND.
+       The old test keyed on a piece's two ends plus its middle point,
+       rounded. Two passes of the SAME run that get clipped a few metres
+       differently then produced different keys, each a group of one, so both
+       drew in lane 0 and sat exactly on top of each other: Northface Catwalk
+       (top) is skied twice in a day and showed up once, while the bottom
+       catwalk and Riva Ridge next to it, clipped identically both times,
+       fanned out properly. He caught it: "North Face Catwalk and Riva Ridge
+       lower are highlighted twice. But not North Face Catwalk upper."
+       So sharing ground is now measured as ground: the cells each piece
+       passes through, grouped when they overlap. */
+    var CELL = 0.00022; /* about 19 m */
+    function cellsOf(line) {
+      var s = {}, i, t;
+      function add(x, y) { s[Math.round(x / CELL) + ',' + Math.round(y / CELL)] = 1; }
+      for (i = 0; i < line.length; i++) {
+        add(line[i][0], line[i][1]);
+        if (i) {
+          var a = line[i - 1], b = line[i];
+          var n = Math.ceil(Math.max(Math.abs(b[0] - a[0]), Math.abs(b[1] - a[1])) / (CELL * 0.5));
+          for (t = 1; t < n; t++) add(a[0] + (b[0] - a[0]) * t / n, a[1] + (b[1] - a[1]) * t / n);
+        }
+      }
+      return s;
     }
+    var items = [];
     steps.forEach(function (st, i) {
       st.lines.forEach(function (line, j) {
-        var g = groundKey(line);
-        (where[g] = where[g] || []).push(i + ':' + j);
+        var m = cellsOf(line);
+        items.push({i: i, j: j, cells: m, keys: Object.keys(m)});
       });
     });
+    function shares(a, b) {
+      var hit = 0, x;
+      for (x = 0; x < a.keys.length; x++) if (b.cells[a.keys[x]]) hit++;
+      return hit / Math.max(1, Math.min(a.keys.length, b.keys.length));
+    }
+    var par = items.map(function (_, i) { return i; });
+    function find(x) { while (par[x] !== x) { par[x] = par[par[x]]; x = par[x]; } return x; }
+    for (var ia = 0; ia < items.length; ia++) {
+      for (var ib = ia + 1; ib < items.length; ib++) {
+        if (shares(items[ia], items[ib]) >= 0.6) {
+          var ra = find(ia), rb = find(ib);
+          if (ra !== rb) par[ra] = rb;
+        }
+      }
+    }
+    var groups = {};
+    items.forEach(function (it, idx) { var r = find(idx); (groups[r] = groups[r] || []).push(idx); });
+    var lane = {};
+    Object.keys(groups).forEach(function (r) {
+      groups[r].forEach(function (idx, p) {
+        lane[items[idx].i + ':' + items[idx].j] = {k: groups[r].length, pass: p};
+      });
+    });
+
     steps.forEach(function (st, i) {
       var nm = st.kind === 'lift' ? (M_liftName(st.key) || '').toUpperCase() : st.key;
       var tag = (i + 1) + '  ' + nm;
       st.lines.forEach(function (line, j) {
-        var share = where[groundKey(line)] || [];
-        var k = share.length, pass = share.indexOf(i + ':' + j);
+        var ln = lane[i + ':' + j] || {k: 1, pass: 0};
+        var k = ln.k, pass = ln.pass;
         var w = passWidth(k);
         /* tighter lanes: he wants them stacked narrowly but still apart */
         var off = k > 1 ? (pass - (k - 1) / 2) * (w * 0.62) : 0;
