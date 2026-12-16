@@ -1,4 +1,4 @@
-/* SKOPE map B57 */
+/* SKOPE map B60 */
 /*
   THE LIVE MAP. Faces the way you are going, zoomed in, with the dot and the
   line ahead of you, the way a maps app does.
@@ -225,7 +225,7 @@
   /* THE PLAN, DRAWN. The route source was being created and then never given
      anything, so this screen was satellite and a dot and nothing else. The
      day's runs are pulled out of the map file by name and laid down in order. */
-  var BUILD = 'B57';          /* kept in step with line 1 by the build check */
+  var BUILD = 'B60';          /* kept in step with line 1 by the build check */
   var CUTS = null;            /* the locked cut point for each transition */
   var RUNOUT = null;          /* the shared bottom line into a lift base */
   var LIFTEND = null;         /* which end of each lift is the base */
@@ -685,6 +685,29 @@
         }
         reach.sort(function (a, b) { return b.fromEntry - a.fromEntry; });
         exitPt = reach[0] ? reach[0].pt : (nx.base || null);
+        /* B60: YOU STOP AT THE CHAIR, NOT AT THE END OF THE RUN.
+           The leaving point was one of the run's own ENDS. Ramshorn's end is
+           183 m beyond the bottom of Wildwood, so the line swept past the
+           chair and carried on down the hill: the tails he kept circling.
+           Where the run passes nearer the base than its end does, you leave
+           it there. Only points already well past where you joined count, so
+           a run that shadows its own lift the whole way still ends at the
+           bottom rather than collapsing at the top. */
+        if (nx.base && exitPt) {
+          var dEnd = Math.sqrt(d2(exitPt, nx.base));
+          if (dEnd > 25) {
+            var fromE = entryPt ? Math.sqrt(d2(exitPt, entryPt)) : Infinity;
+            var bq = dEnd, bestQ = null;
+            st.geo.forEach(function (h) {
+              h.forEach(function (q) {
+                if (entryPt && Math.sqrt(d2(q, entryPt)) < fromE * 0.5) return;
+                var dd = Math.sqrt(d2(q, nx.base));
+                if (dd < bq) { bq = dd; bestQ = q; }
+              });
+            });
+            if (bestQ) exitPt = bestQ;
+          }
+        }
       } else if (nx) {
         var cl = crossings(st.geo, nx.geo);
         var c = pickCrossing(st.geo, cl, entryPt);
@@ -753,6 +776,28 @@
         });
         if (both > 200) { ePos = null; eP = null; xPos = null; xP = null; }
       }
+      /* B58: A PIECE THAT ACTUALLY REACHES WHERE YOU JOIN WINS.
+         The score above adds the entry distance to the exit distance, so one
+         long piece that passes near both ends beats a short piece that starts
+         exactly where you are standing: coming off Lodgepole Gulch it took
+         the long strand of Gitalong Road 42 m away and left a hole, instead
+         of the line he drew that starts on the junction. If some piece meets
+         the entry within 8 m and the chosen one is more than 20 m off, that
+         piece is where you get on, and the two get chained. */
+      if (entryPt && eP !== null && st.geo.length > 1) {
+        var cur = Math.sqrt(nearOn(st.geo[eP], entryPt).dist);
+        if (cur > 20) {
+          var bp = null, bd3 = Infinity;
+          st.geo.forEach(function (l, p) {
+            if (p === eP) return;
+            if (typeof climbs === 'function' && climbs(p)) return;
+            var dd = Math.sqrt(nearOn(l, entryPt).dist);
+            if (dd <= 8 && dd < bd3) { bd3 = dd; bp = p; }
+          });
+          if (bp !== null) { eP = bp; ePos = nearOn(st.geo[bp], entryPt); }
+        }
+      }
+
       if (entryPt && eP === null) {
         var bd = Infinity;
         st.geo.forEach(function (l, p) {
@@ -865,6 +910,63 @@
       } else if (eP !== null) {
         st.lines.push(sliceLine(st.geo[eP], ePos, farEnd(st.geo[eP], ePos)) || st.geo[eP]);
       } else st.lines.push(st.geo[0]);
+
+      /* B59: ONE RUN, ONE LINE. When a run is drawn from several of its
+         stored pieces, they were left as separate strokes, so the seam
+         between them showed as a corner and, where a short stub doubled
+         back, as a spike. He circled it: "I told you to get rid of this
+         zigzag." Pieces that meet end to end are joined into a single line,
+         anything that turns back on itself at the seam is dropped, and the
+         result goes through the same kink remover as everything else. */
+      (function () {
+        var ls = st.lines.filter(function (l) { return l && l.length > 1; });
+        if (ls.length < 2) return;
+        function bearOf(a, b) {
+          return Math.atan2((b[0] - a[0]) * 85600, (b[1] - a[1]) * 111000);
+        }
+        var out = [ls[0]], used = {0: 1}, moved = true;
+        while (moved) {
+          moved = false;
+          var tail = out[out.length - 1], te = tail[tail.length - 1];
+          for (var q = 0; q < ls.length; q++) {
+            if (used[q]) continue;
+            var cand = ls[q], s0 = cand[0], s1 = cand[cand.length - 1];
+            var d0 = Math.sqrt(d2(te, s0)), d1 = Math.sqrt(d2(te, s1));
+            var g = Math.min(d0, d1);
+            if (g > 4) continue;
+            var piece = d0 <= d1 ? cand.slice() : cand.slice().reverse();
+            /* a stub that turns straight back on itself is not part of the run */
+            var t1 = bearOf(tail[Math.max(0, tail.length - 5)], te);
+            var t2 = bearOf(piece[0], piece[Math.min(4, piece.length - 1)]);
+            var turn = Math.abs(((t2 - t1) * 180 / Math.PI + 540) % 360 - 180);
+            used[q] = 1; moved = true;
+            if (turn > 140) break;
+            out[out.length - 1] = tail.concat(piece.slice(1));
+            break;
+          }
+        }
+        for (var q2 = 0; q2 < ls.length; q2++) if (!used[q2]) out.push(ls[q2]);
+        function ease(line) {
+          if (line.length < 5) return line;
+          var pts = line.map(function (p) { return [p[0], p[1]]; }), r, i;
+          for (r = 0; r < 8; r++) {
+            var nxt = pts.map(function (p) { return [p[0], p[1]]; });
+            for (i = 1; i < pts.length - 1; i++) {
+              var a0 = pts[i - 1], b0 = pts[i], c0 = pts[i + 1];
+              var ax = (b0[0] - a0[0]) * 85600, ay = (b0[1] - a0[1]) * 111000;
+              var bx = (c0[0] - b0[0]) * 85600, by = (c0[1] - b0[1]) * 111000;
+              var na = Math.hypot(ax, ay), nb = Math.hypot(bx, by);
+              if (!na || !nb) continue;
+              if ((ax * bx + ay * by) / (na * nb) > 0.985) continue;
+              nxt[i] = [b0[0] + ((a0[0] + c0[0]) / 2 - b0[0]) * 0.34,
+                        b0[1] + ((a0[1] + c0[1]) / 2 - b0[1]) * 0.34];
+            }
+            pts = nxt;
+          }
+          return pts;
+        }
+        st.lines = out.map(function (l) { return l.length > 4 ? ease(l) : l; });
+      })();
 
       st.lines = st.lines.filter(function (l) { return l && l.length > 1; });
       if (!st.lines.length) st.lines = [st.geo[eP !== null ? eP : 0]];
@@ -1460,6 +1562,33 @@
        decides the fan is now how many pieces occupy that stretch of ground,
        whatever step each belongs to. Same rule he set at the start: the more
        lines share a stretch, the thinner each one, so they all fit. */
+    /* B60: A RUN STOPS AT THE CHAIR, NOT PAST IT.
+       Ramshorn's own line carries on 183 m beyond the bottom of Wildwood and
+       the drawing followed it the whole way, so the route swept past the
+       chair and trailed off down the hill. He circled these over and over:
+       "I keep seeing the tails where there's not supposed to be tails." This
+       runs last, after his Bottom-of pieces have been welded on, because the
+       weld deliberately refuses to eat a run and was putting the overshoot
+       back. Only a trailing overshoot is cut, never the body of the run. */
+    steps.forEach(function (st, i) {
+      var nx2 = steps[i + 1];
+      if (st.kind !== 'run' || !nx2 || nx2.kind !== 'lift' || !nx2.base) return;
+      st.lines = st.lines.map(function (l) {
+        if (!l || l.length < 3) return l;
+        var bi = 0, bd = Infinity, j;
+        for (j = 0; j < l.length; j++) {
+          var dd = d2(l[j], nx2.base);
+          if (dd < bd) { bd = dd; bi = j; }
+        }
+        if (bi >= l.length - 1) return l;
+        var after = 0, before = 0;
+        for (j = bi; j < l.length - 1; j++) after += Math.sqrt(d2(l[j], l[j + 1]));
+        for (j = 0; j < bi; j++) before += Math.sqrt(d2(l[j], l[j + 1]));
+        if (after < 12 || after > before) return l;
+        return l.slice(0, bi + 1);
+      });
+    });
+
     /* WHICH PIECES SHARE GROUND.
        The old test keyed on a piece's two ends plus its middle point,
        rounded. Two passes of the SAME run that get clipped a few metres
