@@ -1,3 +1,4 @@
+/* SKOPE bridge A3 - asks about lunch - 2026-12-16 */
 /*
   THE BRIDGE. His built screen on the outside, the real planner underneath.
 
@@ -15,7 +16,7 @@
 */
 (function () {
   'use strict';
-  var C, P, PR, READY = false, LAST = null, LIVE = null, DATA = null, TRAILS = null;
+  var C, P, PR, READY = false, LAST = null, LIVE = null, DATA = null, TRAILS = null, PENDING = null;
 
   var SYM = {e: '●', m: '■', b: '◆', x: '◆◆'};
   var CLS = {easiest: 'e', more: 'm', park: 'm', most: 'b', extreme: 'x',
@@ -330,8 +331,46 @@
     if (id === 'dayans') e.style.animation = 'rise .34s cubic-bezier(.3,.9,.3,1) both';
   }
 
+  /* WHICH LUNCH PLACES YOU CAN ACTUALLY GET TO TODAY.
+     No point offering Two Elk when Sourdough is not turning. */
+  function openVenues() {
+    var names = [], v = DATA && DATA.ops && DATA.ops.venues;
+    if (!v) return names;
+    Object.keys(v).forEach(function (n) {
+      var ride = v[n].ride || [];
+      if (!ride.length) return;                 /* the village bases, always reachable */
+      var ok = ride.some(function (p) {
+        return !(LIVE && LIVE.count) || LIVE.closedToday.indexOf(p) < 0;
+      });
+      if (ok) names.push(n);
+    });
+    return names;
+  }
+
+  function askLunch(text) {
+    PENDING = text;
+    var w = document.getElementById('daywait');
+    if (w) w.remove();
+    var ans = document.getElementById('dayans');
+    if (!ans) return;
+    var v = openVenues();
+    ans.textContent = 'Where do you want lunch, and roughly when? ' +
+      (v.length ? 'Turning today: ' + v.slice(0, 6).join(', ') + '. ' : '') +
+      'Or tell me no lunch and I will ski you through.';
+    reveal('dayans');
+  }
+
   function build(text) {
     var req, plan, err = null;
+    /* HIS CALL, 2026-12-16: "Ask me, because that depends on everything -
+       where you are going to be, what time you are going to do it, it
+       matters to the plan." The parser has always known lunch was missing;
+       nothing ever asked. One question, once, then the day. */
+    if (PENDING) { text = PENDING + ', ' + text; PENDING = null; }
+    try {
+      var parsed0 = PR.parse(text, {season: 'early'});
+      if (PR.missing(parsed0).indexOf('LUNCH') >= 0) { askLunch(text); return; }
+    } catch (e) { /* if the ask itself breaks, fall through and plan anyway */ }
     try {
       var parsed = PR.parse(text, {season: 'early'});
       req = {start: parsed.start || 'Vail Village',
