@@ -1,4 +1,4 @@
-/* SKOPE map B42 */
+/* SKOPE map B44 */
 /*
   THE LIVE MAP. Faces the way you are going, zoomed in, with the dot and the
   line ahead of you, the way a maps app does.
@@ -225,7 +225,7 @@
   /* THE PLAN, DRAWN. The route source was being created and then never given
      anything, so this screen was satellite and a dot and nothing else. The
      day's runs are pulled out of the map file by name and laid down in order. */
-  var BUILD = 'B42';          /* kept in step with line 1 by the build check */
+  var BUILD = 'B44';          /* kept in step with line 1 by the build check */
   var CUTS = null;            /* the locked cut point for each transition */
   var RUNOUT = null;          /* the shared bottom line into a lift base */
   var LIFTEND = null;         /* which end of each lift is the base */
@@ -827,33 +827,59 @@
     steps.forEach(function (st, i) {
       var prev = steps[i - 1], nx = steps[i + 1];
       if (st.kind === 'lift' || !st.lines || !st.lines.length) return;
+      /* B44: A NAMED TIP IS ONLY USED IF IT ACTUALLY MEETS THIS RUN.
+         Every "Top of #N" piece was being hung on whatever run happened to
+         follow that lift, whether or not the piece ended anywhere near
+         where the run starts. That is where all three of the wrong shapes
+         came from: the jagged tangle at the Eagle's Nest junction, the
+         stub off the top of 26 that ran out into nothing, and the top of
+         15 going up to the junction and straight back down for Game Trail.
+         A tip that does not reach this run is left out, and the join is
+         drawn normally instead. */
+      function tipFits(l, own) {
+        if (!own || own.length < 2) return true;
+        var near = Infinity;
+        [l[0], l[l.length - 1]].forEach(function (q) {
+          [own[0], own[own.length - 1]].forEach(function (r) {
+            var dd = Math.sqrt(d2(q, r));
+            if (dd < near) near = dd;
+          });
+        });
+        return near <= 60;
+      }
       /* running out to the chair */
       if (nx && nx.kind === 'lift' && tipBy[nx.key] && tipBy[nx.key].Bottom.length) {
-        tipBy[nx.key].Bottom.forEach(function (l) { st.lines.push(l.slice()); });
-        bridged[i] = 1;
+        var fitB = tipBy[nx.key].Bottom.filter(function (l) { return tipFits(l, st.lines[0]); });
+        if (fitB.length) {
+          fitB.forEach(function (l) { st.lines.push(l.slice()); });
+          bridged[i] = 1;
+        }
       }
       /* starting off the top of the chair */
       if (prev && prev.kind === 'lift' && tipBy[prev.key] && tipBy[prev.key].Top.length) {
-        tipBy[prev.key].Top.forEach(function (l) { st.lines.push(l.slice()); });
-        bridged[i - 1] = 1;
-        /* CLOSE THE LAST FEW METRES ONTO THE RUN ITSELF.
-           His named Top of #2 pieces sit 18m from where Eagle's Nest Ridge
-           starts, and nothing was drawn across that, because joins only ever
-           ran between one step and the next, never inside a step. That 18m
-           is the mini piece he says is missing. */
         var own = st.lines[0];
-        if (own && own.length > 1) {
-          var ga = null, gb = null, gd2 = Infinity;
-          tipBy[prev.key].Top.forEach(function (l) {
-            [l[0], l[l.length - 1]].forEach(function (q) {
-              [own[0], own[own.length - 1]].forEach(function (r) {
-                var dd = d2(q, r);
-                if (dd < gd2) { gd2 = dd; ga = q; gb = r; }
+        var fitT = tipBy[prev.key].Top.filter(function (l) { return tipFits(l, own); });
+        if (fitT.length) {
+          fitT.forEach(function (l) { st.lines.push(l.slice()); });
+          bridged[i - 1] = 1;
+          /* CLOSE THE LAST FEW METRES ONTO THE RUN ITSELF.
+             His named Top of #2 pieces sit 18m from where Eagle's Nest Ridge
+             starts, and nothing was drawn across that, because joins only ever
+             ran between one step and the next, never inside a step. That 18m
+             is the mini piece he says is missing. */
+          if (own && own.length > 1) {
+            var ga = null, gb = null, gd2 = Infinity;
+            fitT.forEach(function (l) {
+              [l[0], l[l.length - 1]].forEach(function (q) {
+                [own[0], own[own.length - 1]].forEach(function (r) {
+                  var dd = d2(q, r);
+                  if (dd < gd2) { gd2 = dd; ga = q; gb = r; }
+                });
               });
             });
-          });
-          var gm = Math.sqrt(gd2);
-          if (ga && gm > 6 && gm < 120) st.lines.push([ga, gb]);
+            var gm = Math.sqrt(gd2);
+            if (ga && gm > 6 && gm < 60) st.lines.push([ga, gb]);
+          }
         }
       }
     });
