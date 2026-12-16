@@ -72,7 +72,7 @@
   /* Bump this whenever the file on the server is newer than anything saved on
      a phone. The old saved copy is then thrown away instead of overwriting
      work that has already been folded in. */
-  var STAMP='2026-12-15-dropped-2';
+  var STAMP='2026-12-15-dropped-3';
   document.addEventListener('DOMContentLoaded',function(){
     var b=document.getElementById('build'); if(b) b.textContent='BUILD '+STAMP.slice(-3).toUpperCase();
   });
@@ -538,7 +538,10 @@
     if(splitting||painting||drawing) return;
     var hits=[];
     try{ hits=map.queryRenderedFeatures(
-      [[e.point.x-14,e.point.y-14],[e.point.x+14,e.point.y+14]],{layers:['runs']}); }catch(x){ return; }
+      /* 'cands' is the thrown-out pieces. Without it here, tapping one did
+         nothing, so the only way to reach a piece was to scroll the queue to
+         it. The whole point is to pan to a spot and tap what you see. */
+      [[e.point.x-14,e.point.y-14],[e.point.x+14,e.point.y+14]],{layers:['cands','runs']}); }catch(x){ return; }
     if(!hits.length) return;
     var fid=hits[0].properties.fid;
     var f=byFid(fid); if(!f) return;

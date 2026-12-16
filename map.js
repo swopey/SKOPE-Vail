@@ -1,4 +1,4 @@
-/* SKOPE map B19 */
+/* SKOPE map B42 */
 /*
   THE LIVE MAP. Faces the way you are going, zoomed in, with the dot and the
   line ahead of you, the way a maps app does.
@@ -196,12 +196,19 @@
                   'text-halo-color': '#FFFFFF',
                   'text-halo-width': 2}});
         addGroundToggle();
+        addLapPicker();
         /* the drawn mountain, so the day can be laid on top of it */
         fetch('vail-lines.geojson').then(function (r) { return r.json(); })
           .then(function (j) {
             LINES = j;
             fetch('skope-cuts.json').then(function (r) { return r.json(); })
               .then(function (d) { CUTS = (d && d.cuts) || {}; drawRoute(); })
+              .catch(function () {});
+            fetch('skope-runout.json').then(function (r) { return r.json(); })
+              .then(function (d) { RUNOUT = (d && d.runouts) || {}; drawRoute(); })
+              .catch(function () {});
+            fetch('skope-liftends.json').then(function (r) { return r.json(); })
+              .then(function (d) { LIFTEND = (d && d.ends) || {}; drawRoute(); })
               .catch(function () {});
             if (map.getSource('mtn')) map.getSource('mtn').setData(j);
             drawRoute();
@@ -218,7 +225,10 @@
   /* THE PLAN, DRAWN. The route source was being created and then never given
      anything, so this screen was satellite and a dot and nothing else. The
      day's runs are pulled out of the map file by name and laid down in order. */
+  var BUILD = 'B42';          /* kept in step with line 1 by the build check */
   var CUTS = null;            /* the locked cut point for each transition */
+  var RUNOUT = null;          /* the shared bottom line into a lift base */
+  var LIFTEND = null;         /* which end of each lift is the base */
 
   /* HIS DIFFICULTY RAMP, the one the run chips use: green, blue, black, and
      platinum for the doubles. The faint base layer reads from it. */
@@ -231,6 +241,73 @@
 
   /* MAP or SATELLITE. Lavender is the default; satellite is there when he
      wants to see the actual terrain. */
+  /* ONE LAP AT A TIME.
+     Stacked side by side, he could not tell a missing piece from a covered
+     one: "I can't tell if there's a huge missing piece or if it's just
+     getting covered." So a row of lap chips along the bottom. ALL is the
+     normal view; tapping a number shows that lap on its own, with nothing
+     else drawn over it. Nothing is deleted, the other laps are just hidden,
+     so this is also how you check a day before you ski it. */
+  var LAPSEL = 0;             /* 0 = all of them */
+  var LAST = null;            /* what was last drawn, for the chips to read */
+
+  function lapFilter(base) {
+    if (!LAPSEL) return base || null;
+    var f = ['==', ['get', 'lap'], LAPSEL];
+    return base ? ['all', base, f] : f;
+  }
+
+  function applyLapFilter() {
+    if (!map) return;
+    try {
+      map.setFilter('route-case', lapFilter(null));
+      map.setFilter('route-run', lapFilter(['==', ['get', 'kind'], 'run']));
+      map.setFilter('route-lift', lapFilter(['==', ['get', 'kind'], 'lift']));
+      map.setFilter('route-label', lapFilter(['!=', ['get', 'label'], '']));
+    } catch (e) {}
+  }
+
+  function addLapPicker() {
+    var host = document.getElementById('skmap');
+    if (!host || document.getElementById('sklaps')) return;
+    var bar = document.createElement('div');
+    bar.id = 'sklaps';
+    bar.style.cssText = 'position:absolute;left:0;right:0;bottom:62px;z-index:5;' +
+      'display:flex;gap:6px;overflow-x:auto;padding:0 12px 2px;' +
+      '-webkit-overflow-scrolling:touch;scrollbar-width:none';
+    host.appendChild(bar);
+    buildLapChips();
+  }
+
+  function buildLapChips() {
+    var bar = document.getElementById('sklaps');
+    if (!bar) return;
+    var fc = LAST;
+    var top = 0;
+    if (fc && fc.features) {
+      fc.features.forEach(function (f) {
+        var l = f.properties && f.properties.lap;
+        if (l > top) top = l;
+      });
+    }
+    bar.innerHTML = '';
+    if (top < 2) { bar.style.display = 'none'; return; }
+    bar.style.display = 'flex';
+    var i;
+    for (i = 0; i <= top; i++) {
+      (function (n) {
+        var c = document.createElement('button');
+        c.textContent = n === 0 ? 'ALL' : String(n);
+        c.style.cssText = 'flex:0 0 auto;border:0;border-radius:9px;cursor:pointer;' +
+          'padding:6px 11px;font:700 11px/1 Montserrat,system-ui,sans-serif;' +
+          'letter-spacing:.1em;background:' + (LAPSEL === n ? '#F2F0FA' : '#20242E') +
+          ';color:' + (LAPSEL === n ? '#20242E' : '#F2F0FA') + ';opacity:.95';
+        c.onclick = function () { LAPSEL = n; applyLapFilter(); buildLapChips(); };
+        bar.appendChild(c);
+      })(i);
+    }
+  }
+
   function addGroundToggle() {
     if (document.getElementById('skground')) return;
     var b = document.createElement('button');
@@ -259,12 +336,12 @@
     if (host) { host.appendChild(b); }
 
     /* A BUILD STAMP, so a cached old file can never be mistaken for the new
-       one again. If this does not read B19, the browser is serving an old
+       one again. If this does not read B20, the browser is serving an old
        map.js and no amount of fixing here will show up. */
     if (host && !document.getElementById('skbuild')) {
       var v = document.createElement('div');
       v.id = 'skbuild';
-      v.textContent = 'B19';
+      v.textContent = (BUILD || '?');
       v.style.cssText = 'position:absolute;left:10px;bottom:10px;z-index:5;' +
         'font:700 9px/1 Montserrat,system-ui,sans-serif;letter-spacing:.14em;' +
         'color:#20242E;opacity:.45;pointer-events:none';
@@ -437,7 +514,13 @@
       var p = f.properties || {}, g = f.geometry;
       if (!g || g.type !== 'LineString' || g.coordinates.length < 2) return;
       if (p.k === 'lift' && p.pod) { (liftsBy[p.pod] = liftsBy[p.pod] || []).push(g.coordinates); }
-      else if (p.n) { (runsBy[p.n] = runsBy[p.n] || []).push(g.coordinates); }
+      /* nr: on the mountain but never highlighted. Some runs carry a strand
+         that is really a way back round rather than the run itself: the Fall
+         Line traverse through the trees to the bottom of the Golden Peak
+         T-bar is one. His ruling: "keep it for legality but don't highlight
+         it." It stays in this file and keeps drawing faint underneath; it
+         just never becomes part of a route. */
+      else if (p.n && !p.nr) { (runsBy[p.n] = runsBy[p.n] || []).push(g.coordinates); }
     });
 
     /* the day as a flat list of steps, each with the lines it could be on */
@@ -460,6 +543,9 @@
       if (st.kind !== 'lift') return;
       var ends = [];
       st.geo.forEach(function (l) { ends.push(l[0], l[l.length - 1]); });
+      /* settled once, in the file, from his own cut points */
+      var fixed = LIFTEND && LIFTEND[st.key];
+      if (fixed && fixed.base && fixed.top) { st.base = fixed.base; st.top = fixed.top; return; }
       var after = steps[i + 1] && steps[i + 1].kind === 'run' ? steps[i + 1] : null;
       var ref = after || (steps[i - 1] && steps[i - 1].kind === 'run' ? steps[i - 1] : null);
       if (!ref) { st.top = ends[ends.length - 1]; st.base = ends[0]; return; }
@@ -576,6 +662,19 @@
            you actually ski down to. */
         var reach = ends.filter(function (e) { return e.toLift < 150; });
         if (!reach.length) reach = ends;
+        /* YOU SKI DOWN TO THE BASE. Gitalong Road runs the length of the
+           gondola, so its TOP end sat 115m from the gondola's top while its
+           bottom end sat 368m from the base. Taking the end furthest from
+           where you joined picked the top, and drew 2,687m of Gitalong Road
+           back up the mountain. Now that the base is settled in the file,
+           only ends at the BASE are in the running. Where the file has no
+           answer for that lift, nothing changes. */
+        if (nx.base) {
+          var atBase = reach.filter(function (e) {
+            return Math.sqrt(d2(e.pt, nx.base)) < 400;
+          });
+          if (atBase.length) reach = atBase;
+        }
         reach.sort(function (a, b) { return b.fromEntry - a.fromEntry; });
         exitPt = reach[0] ? reach[0].pt : (nx.base || null);
       } else if (nx) {
@@ -597,19 +696,63 @@
               if (dd < bd3) { bd3 = dd; bst = e; }
             });
           });
+          /* BUT ONLY IF YOU CAN ACTUALLY GET THERE FROM THIS RUN.
+             Post Road ends 131m from Bear Tree's start but passes within
+             74m of Bear Tree further up. Handing Bear Tree's own START back
+             as the leaving point made it the entry too, so Bear Tree began
+             at its bottom end and the line dropped and came back: his second
+             V. When the next run's end is not actually ON this run, leave at
+             the point where the two come closest instead, which is the
+             straight line across that he drew. */
+          if (bst && Math.sqrt(bd3) > 25) {
+            var ca = null, cd = Infinity;
+            st.geo.forEach(function (h) {
+              h.forEach(function (q) {
+                nx.geo.forEach(function (l) {
+                  var n = nearOn(l, q);
+                  if (n.dist < cd) { cd = n.dist; ca = q; }
+                });
+              });
+            });
+            if (ca) bst = ca;
+          }
           exitPt = bst;
         }
       }
 
+      /* ONE PIECE THAT REACHES BOTH ENDS BEATS TWO THAT HAVE TO BE CHAINED.
+         Off the top of Avanti, Eagle's Nest Ridge has a piece starting right
+         at the unload that only gets within 93m of where he peels off, and a
+         longer one passing 53m from the unload and 1m from the exit. Picking
+         the entry piece on "nearest the unload" alone took the first, then
+         chained to the second, so the line ran 164m down the hill and came
+         straight back: the thin V he drew a red line through. Judged on how
+         well ONE piece serves both ends, the second wins and it is a single
+         clean line. Only used when one piece really does serve both; where
+         none does, the old nearest-end choice stands and chaining is still
+         available. */
       var ePos = null, eP = null, xPos = null, xP = null;
-      if (entryPt) {
+      if (entryPt && exitPt) {
+        var both = Infinity;
+        st.geo.forEach(function (l, p) {
+          var ne = nearOn(l, entryPt), nx2 = nearOn(l, exitPt);
+          /* nearOn returns the SQUARED distance, so these need rooting
+             before they can be compared with a distance in metres. Three
+             earlier attempts at this fix silently did nothing for want of
+             that. */
+          var sc = Math.sqrt(ne.dist) + Math.sqrt(nx2.dist);
+          if (sc < both) { both = sc; ePos = ne; eP = p; xPos = nx2; xP = p; }
+        });
+        if (both > 200) { ePos = null; eP = null; xPos = null; xP = null; }
+      }
+      if (entryPt && eP === null) {
         var bd = Infinity;
         st.geo.forEach(function (l, p) {
           var n = nearOn(l, entryPt);
           if (n.dist < bd) { bd = n.dist; ePos = n; eP = p; }
         });
       }
-      if (exitPt) {
+      if (exitPt && xP === null) {
         var bd2 = Infinity;
         st.geo.forEach(function (l, p) {
           var n = nearOn(l, exitPt);
@@ -648,6 +791,186 @@
       carry = exitPt || carry;
     });
 
+    /* THE PIECES HE NAMED HIMSELF: "Bottom of #11", "Top of #6".
+       These are the real ramps and approaches, pulled back out of the OSM
+       data he had thrown away and named in his own tagger. They belong to
+       the lift, so the run before a lift runs out along its Bottom piece and
+       the run after a lift starts from its Top piece. Nothing here is drawn
+       by me: it is his geometry with his name on it. */
+    var tipBy = {};
+    LINES.features.forEach(function (f) {
+      var p = f.properties || {}, g = f.geometry;
+      var m = /^(Bottom|Top) of (#\d+)$/.exec(p.n || '');
+      if (!m || !g || g.type !== 'LineString' || g.coordinates.length < 2) return;
+      var pod = null;
+      LINES.features.forEach(function (q) {
+        var qp = q.properties || {};
+        if (qp.k === 'lift' && qp.num === m[2]) pod = qp.pod;
+      });
+      if (!pod) return;
+      tipBy[pod] = tipBy[pod] || {Bottom: [], Top: []};
+      tipBy[pod][m[1]].push(g.coordinates);
+    });
+
+    function nearestEnd(lines, pt) {
+      var best = null, bd = Infinity;
+      lines.forEach(function (l) {
+        [l[0], l[l.length - 1]].forEach(function (q) {
+          var d = Math.sqrt(d2(q, pt)); if (d < bd) { bd = d; best = q; }
+        });
+      });
+      return {pt: best, d: bd};
+    }
+
+    /* bridged[i] = the join after step i is already carried by a named piece */
+    var bridged = {};
+    steps.forEach(function (st, i) {
+      var prev = steps[i - 1], nx = steps[i + 1];
+      if (st.kind === 'lift' || !st.lines || !st.lines.length) return;
+      /* running out to the chair */
+      if (nx && nx.kind === 'lift' && tipBy[nx.key] && tipBy[nx.key].Bottom.length) {
+        tipBy[nx.key].Bottom.forEach(function (l) { st.lines.push(l.slice()); });
+        bridged[i] = 1;
+      }
+      /* starting off the top of the chair */
+      if (prev && prev.kind === 'lift' && tipBy[prev.key] && tipBy[prev.key].Top.length) {
+        tipBy[prev.key].Top.forEach(function (l) { st.lines.push(l.slice()); });
+        bridged[i - 1] = 1;
+        /* CLOSE THE LAST FEW METRES ONTO THE RUN ITSELF.
+           His named Top of #2 pieces sit 18m from where Eagle's Nest Ridge
+           starts, and nothing was drawn across that, because joins only ever
+           ran between one step and the next, never inside a step. That 18m
+           is the mini piece he says is missing. */
+        var own = st.lines[0];
+        if (own && own.length > 1) {
+          var ga = null, gb = null, gd2 = Infinity;
+          tipBy[prev.key].Top.forEach(function (l) {
+            [l[0], l[l.length - 1]].forEach(function (q) {
+              [own[0], own[own.length - 1]].forEach(function (r) {
+                var dd = d2(q, r);
+                if (dd < gd2) { gd2 = dd; ga = q; gb = r; }
+              });
+            });
+          });
+          var gm = Math.sqrt(gd2);
+          if (ga && gm > 6 && gm < 120) st.lines.push([ga, gb]);
+        }
+      }
+    });
+
+    /* GETTING OFF ONE LIFT AND STRAIGHT ONTO THE NEXT.
+       Both times Day 1 rides Gondola One it steps straight onto another
+       chair, with no run in between, so his "Top of #1" never got drawn: the
+       code only hung these pieces off runs. The walk across the top is still
+       part of the day, so it is drawn here, solid and in the lap's colour,
+       never as a lift dash. */
+    var tipExtra = [];
+    steps.forEach(function (st, i) {
+      var nx = steps[i + 1];
+      if (st.kind !== 'lift' || !nx || nx.kind !== 'lift') return;
+      var t1 = tipBy[st.key], t2 = tipBy[nx.key];
+      if (t1 && t1.Top.length) {
+        t1.Top.forEach(function (l) { tipExtra.push({line: l.slice(), st: st}); });
+        bridged[i] = 1;
+      }
+      if (t2 && t2.Bottom.length) {
+        t2.Bottom.forEach(function (l) { tipExtra.push({line: l.slice(), st: st}); });
+        bridged[i] = 1;
+      }
+    });
+
+    /* THE SHARED BOTTOM PIECE OF RUN above a lift.
+       This is a PIECE OF A RUN, not part of the lift, and he was right to
+       pull me up on calling it one. Above Game Creek Express nine runs
+       funnel into one point and from there everybody skis the same stretch
+       in. That stretch carries Game Trail's name, so only Game Trail ran all
+       the way to the chair and Showboat, Wildcard, Ouzo and the rest stopped
+       short. His ruling: "every run that converges to that point... they all
+       need to use that bottom line." It is filed under the lift it leads to
+       only so the map knows when to reach for it. It is real surveyed
+       geometry off his own map, not a line I invented. */
+    steps.forEach(function (st, i) {
+      var nx = steps[i + 1];
+      if (st.kind === 'lift' || !nx || nx.kind !== 'lift') return;
+      var ro = RUNOUT && RUNOUT[nx.key];
+      if (!ro || !ro.line || ro.line.length < 2 || !st.lines || !st.lines.length) return;
+      var foot = ro.line[ro.line.length - 1];
+      /* JOIN IT WHERE YOU ACTUALLY MEET IT, not at its top end. Sending
+         Showboat up to the head of the bottom line first drew a 208m spur
+         north and then doubled back down it. His two marked pictures: Game
+         Trail keeps the whole thing, everything else picks the bottom line
+         up at the point it reaches it and runs west from there. Each of
+         these runs ends within about two metres of the line, so there is
+         nothing to invent. */
+      var near = null, nd = Infinity, at = 0;
+      st.lines.forEach(function (l) {
+        [l[0], l[l.length - 1]].forEach(function (p) {
+          for (var k = 0; k < ro.line.length; k++) {
+            var dh = Math.sqrt(d2(p, ro.line[k]));
+            if (dh < nd) { nd = dh; near = p; at = k; }
+          }
+        });
+      });
+      /* already runs in under its own name (Game Trail): leave it alone */
+      var done = false;
+      st.lines.forEach(function (l) {
+        [l[0], l[l.length - 1]].forEach(function (p) {
+          if (Math.sqrt(d2(p, foot)) < 40) done = true;
+        });
+      });
+      if (done || near === null || nd > (ro.reach || 400)) return;
+      var tail = ro.line.slice(at);
+      if (tail.length < 2) return;
+      /* close the last few metres so the step reads as one line, not two */
+      if (nd > 6) st.lines.push([near, tail[0]]);
+      st.lines.push(tail);
+    });
+
+    /* SMOOTH THE LAST STRETCH INTO A LIFT.
+       Flap Jack ran on to its closest point to the Sourdough base and then
+       turned a hard right angle to reach it, which looked like a mistake.
+       His ruling: "smooth out the line if you're going to Sourdough. Same
+       for all routes into Sourdough. Just smooth them into the entrance."
+       So leave the run a little earlier, at whichever point makes the line
+       into the chair straightest, and run in from there. Nothing new is
+       drawn: the approach was already a straight line, it just started at
+       a worse place. */
+    steps.forEach(function (st, i) {
+      var nx = steps[i + 1];
+      if (st.kind === 'lift' || !nx || nx.kind !== 'lift') return;
+      if (!nx.base || !st.lines || !st.lines.length) return;
+      var base = nx.base, li = -1, pi = -1, bd = Infinity;
+      st.lines.forEach(function (l, k) {
+        for (var j = 0; j < l.length; j++) {
+          var d = Math.sqrt(d2(l[j], base));
+          if (d < bd) { bd = d; li = k; pi = j; }
+        }
+      });
+      if (li < 0 || bd < 12 || bd > 400) return;
+      var line = st.lines[li];
+      /* only a tail end is worth trimming; a point mid-line is a crossing */
+      if (pi < line.length - 1 && pi > 0) {
+        var fwd = 0;
+        for (var q = pi; q < line.length - 1; q++) fwd += Math.sqrt(d2(line[q], line[q + 1]));
+        if (fwd > 40) return;
+      }
+      function ang(a, b, c) {
+        var v1x = b[0] - a[0], v1y = b[1] - a[1], v2x = c[0] - b[0], v2y = c[1] - b[1];
+        var n1 = Math.hypot(v1x, v1y), n2 = Math.hypot(v2x, v2y);
+        if (!n1 || !n2) return Math.PI;
+        var d = (v1x * v2x + v1y * v2y) / (n1 * n2);
+        return Math.acos(Math.max(-1, Math.min(1, d)));
+      }
+      var bestJ = pi, bestA = ang(line[Math.max(0, pi - 1)], line[pi], base), back = 0;
+      for (var j = pi - 1; j > 0 && back < 300; j--) {
+        back += Math.sqrt(d2(line[j], line[j + 1]));
+        var a = ang(line[j - 1], line[j], base);
+        if (a < bestA - 0.12) { bestA = a; bestJ = j; }
+      }
+      if (bestJ === pi) return;
+      st.lines[li] = line.slice(0, bestJ + 1);
+    });
+
     /* HOW MANY TIMES the day takes each thing, so repeats can split */
     var passes = {};
     steps.forEach(function (st, i) {
@@ -667,6 +990,136 @@
 
     var out = [];
 
+    /* JOIN THE STEPS UP.
+       Where one step's drawn end does not reach the next step's start, the
+       day shows a hole. Both ends are now LOCKED CUT POINTS he confirmed, so
+       a short straight join between them cannot wander off the way my earlier
+       gap-fillers did. Two rules keep it honest: it is always drawn SOLID and
+       never as a lift dash, which is what branched off the Gondola One cable
+       and made a Y; and the cap sits at 700m, which is above the widest real
+       transition in his whole graph (682m, lift 17 to Chair 3 Line), so every
+       step of every day connects. He said it plainly: "those need to all
+       connect." A straight two-point line cannot wander onto other runs the
+       way the old gap-fillers did, so this is safe to do everywhere. */
+    for (var g = 0; g < steps.length - 1; g++) {
+      var sA = steps[g], sB = steps[g + 1];
+      if (!sA.lines || !sB.lines || !sA.lines.length || !sB.lines.length) continue;
+      /* A NAMED PIECE ALREADY CARRIES THIS ONE, SO DO NOT RULE A LINE ACROSS IT.
+         His "Top of #1" and "Bottom of #1" were drawing correctly and the old
+         straight join was still being drawn beside them, so the right answer
+         and the wrong answer appeared at the same time. */
+      if (bridged[g]) continue;
+      /* YOU GET OFF A LIFT AT THE TOP AND GET ON AT THE BOTTOM.
+         Picking the closest pair of ends was hooking the Golden Peak laps
+         onto the BOTTOM of the T-bar, because a run finishing at the base
+         sits 6m from the cable's base end and 600m from its top. So the run
+         after a lift looked like it began halfway down. His ruling: "make
+         sure they start from the top." When one side of a join is a lift,
+         that side is pinned: the top when you are getting off, the base
+         when you are getting on. */
+      var anchorA = sA.kind === 'lift' ? sA.top : null;
+      var anchorB = sB.kind === 'lift' ? sB.base : null;
+      var pA = null, pB = null, gd = Infinity;
+      sA.lines.forEach(function (la) {
+        [la[0], la[la.length - 1]].forEach(function (p) {
+          if (anchorA && Math.sqrt(d2(p, anchorA)) > 60) return;
+          sB.lines.forEach(function (lb) {
+            [lb[0], lb[lb.length - 1]].forEach(function (q) {
+              if (anchorB && Math.sqrt(d2(q, anchorB)) > 60) return;
+              var dd = d2(p, q);
+              if (dd < gd) { gd = dd; pA = p; pB = q; }
+            });
+          });
+        });
+      });
+      /* a lift whose drawn line somehow misses its own anchor: use the
+         anchor itself and take the nearest end on the other side */
+      if (pA === null || pB === null) {
+        pA = anchorA || pA; pB = anchorB || pB; gd = Infinity;
+        if (pA === null || pB === null) {
+          var fixed = pA || pB, which = pA ? 'B' : 'A';
+          var pool = which === 'B' ? sB.lines : sA.lines;
+          pool.forEach(function (l) {
+            [l[0], l[l.length - 1]].forEach(function (q) {
+              var dd = d2(fixed, q);
+              if (dd < gd) { gd = dd; if (which === 'B') pB = q; else pA = q; }
+            });
+          });
+        } else { gd = d2(pA, pB); }
+      }
+      var m = Math.sqrt(gd);
+      if (!pA || m < 6 || m > 700) continue;
+      /* FOLLOW A REAL LINE ACROSS IF THERE IS ONE.
+         Post Road and Bear Tree are 74m apart, and the line he drew between
+         them is not a straight one: it is Gitalong Road, which is already on
+         the map and passes within 7m of both. Ruling a straight line across
+         when a surveyed line goes the same way is drawing something nobody
+         skis. So before drawing the straight one, look for a line that comes
+         close to BOTH ends and take the stretch of it in between. */
+      var bridge = null, bbest = Infinity;
+      LINES.features.forEach(function (f) {
+        var pr = f.properties || {}, g2 = f.geometry;
+        if (!g2 || g2.type !== 'LineString' || g2.coordinates.length < 2) return;
+        if (pr.k === 'lift' || pr.nr) return;
+        var l = g2.coordinates;
+        var na = nearOn(l, pA), nb = nearOn(l, pB);
+        var da = Math.sqrt(na.dist), db = Math.sqrt(nb.dist);
+        /* HOW FAR IT MAY WANDER MATTERS, NOT HOW NEAR IT STARTS.
+           At the top of Eagle's Nest the line running across is Eagle's Nest
+           Ridge, and it passes 49m from one end of that join and 0m from the
+           other, so an 18m rule missed it and the route cut straight across.
+           Opening the nearness to 55m alone let joins snap onto lines
+           heading somewhere else entirely, which invented routes he does not
+           ski. So the nearness is loose and the WANDER is tight: the traced
+           stretch has to be close to the length of the gap itself, which
+           means it genuinely goes the same way. */
+        if (da > 55 || db > 55) return;
+        var cut = sliceLine(l, na, nb);
+        if (!cut || cut.length < 2) return;
+        var len = 0, z;
+        for (z = 0; z < cut.length - 1; z++) len += Math.sqrt(d2(cut[z], cut[z + 1]));
+        /* a sensible way round, not three times the distance */
+        if (len > m * 1.4 + 30) return;
+        var score = da + db;
+        if (score < bbest) { bbest = score; bridge = cut; }
+      });
+      if (bridge) {
+        /* THE NEXT STEP STARTS WHERE THE JOIN ARRIVES.
+           Bear Tree's drawn line began 7m BELOW the point the join reaches,
+           and Bear Tree runs uphill from there, so those 7m hung below the
+           junction as a little tail. He has circled it twice. Trimming the
+           next step back to the arrival point removes it at the source. */
+        var arrive = bridge[bridge.length - 1];
+        for (var bi2 = 0; bi2 < sB.lines.length; bi2++) {
+          var bl = sB.lines[bi2];
+          if (bl.length < 3) continue;
+          var hd = Math.sqrt(d2(bl[0], pB)), tl2 = Math.sqrt(d2(bl[bl.length - 1], pB));
+          if (Math.min(hd, tl2) > 3) continue;
+          var na2 = nearOn(bl, arrive);
+          if (Math.sqrt(na2.dist) > 25) continue;
+          /* keep the arrival point itself, or the trim leaves a gap where
+             the tail used to be. Cutting at na2.i + 1 and dropping it was
+             removing a few metres too much. */
+          var trimmed = (hd <= tl2)
+            ? [arrive].concat(bl.slice(na2.i + 1))
+            : bl.slice(0, na2.i + 1).concat([arrive]);
+          sB.lines[bi2] = trimmed.length >= 2 ? trimmed : bl;
+          break;
+        }
+        var full = bridge.slice();
+        if (Math.sqrt(d2(full[0], pA)) > 12) full.unshift(pA);
+        out.push({type: 'Feature',
+          geometry: {type: 'LineString', coordinates: full},
+          properties: {kind: 'run', col: stepColour(sA.lap, laps, sA.within),
+                       off: 0, w: passWidth(), lap: sA.lap, step: g + 1, label: ''}});
+        continue;
+      }
+      out.push({type: 'Feature',
+        geometry: {type: 'LineString', coordinates: [pA, pB]},
+        properties: {kind: 'run', col: stepColour(sA.lap, laps, sA.within),
+                     off: 0, w: passWidth(), lap: sA.lap, step: g + 1, label: ''}});
+    }
+
     /* NOTHING ELSE GETS DRAWN.
        Every gap-filler tried here put lines on the map that nobody skis: a
        walk to the lift base borrowed 3,737m of other runs, and the little
@@ -676,19 +1129,49 @@
        Where the map data genuinely does not join, the gap stays visible,
        because showing it is honest and filling it is not. */
 
+    /* SPREAD ANYTHING THAT LIES ON TOP OF SOMETHING ELSE.
+       Offsets used to be worked out per step, so two passes of the SAME run
+       fanned out but two DIFFERENT steps sitting on the same stretch did
+       not: the later one painted straight over the earlier one and the
+       earlier colour vanished. His words: "the lines overlap on top of each
+       other so I can't tell what's right and wrong." So the count that
+       decides the fan is now how many pieces occupy that stretch of ground,
+       whatever step each belongs to. Same rule he set at the start: the more
+       lines share a stretch, the thinner each one, so they all fit. */
+    var where = {};
+    function groundKey(line) {
+      function r(p) { return p[0].toFixed(4) + ',' + p[1].toFixed(4); }
+      var a = r(line[0]), b = r(line[line.length - 1]);
+      var m = r(line[Math.floor(line.length / 2)]);
+      return (a < b ? a + '|' + b : b + '|' + a) + '|' + m;
+    }
     steps.forEach(function (st, i) {
-      var id = st.kind + '|' + st.key, idx = passes[id], k = idx.length;
-      var pass = idx.indexOf(i), w = passWidth(k);
-      var off = k > 1 ? (pass - (k - 1) / 2) * (w + 0.7) : 0;
+      st.lines.forEach(function (line, j) {
+        var g = groundKey(line);
+        (where[g] = where[g] || []).push(i + ':' + j);
+      });
+    });
+    steps.forEach(function (st, i) {
       var nm = st.kind === 'lift' ? (M_liftName(st.key) || '').toUpperCase() : st.key;
       var tag = (i + 1) + '  ' + nm;
       st.lines.forEach(function (line, j) {
+        var share = where[groundKey(line)] || [];
+        var k = share.length, pass = share.indexOf(i + ':' + j);
+        var w = passWidth(k);
+        /* tighter lanes: he wants them stacked narrowly but still apart */
+        var off = k > 1 ? (pass - (k - 1) / 2) * (w * 0.62) : 0;
         out.push({type: 'Feature',
           geometry: {type: 'LineString', coordinates: line},
           properties: {kind: st.kind, col: stepColour(st.lap, laps, st.within),
-                       off: off, w: w,
+                       off: off, w: w, lap: st.lap, step: i + 1,
                        label: j === 0 ? tag : ''}});
       });
+    });
+    tipExtra.forEach(function (e) {
+      out.push({type: 'Feature',
+        geometry: {type: 'LineString', coordinates: e.line},
+        properties: {kind: 'run', col: stepColour(e.st.lap, laps, e.st.within),
+                     off: 0, w: passWidth(), lap: e.st.lap, step: 0, label: ''}});
     });
     return {type: 'FeatureCollection', features: out};
   }
@@ -708,7 +1191,11 @@
 
   function drawRoute() {
     if (!map || !map.getSource || !map.getSource('route')) return;
-    map.getSource('route').setData(routeFeatures());
+    var fc = routeFeatures();
+    map.getSource('route').setData(fc);
+    LAST = fc;
+    buildLapChips();
+    applyLapFilter();
   }
 
   /* fit the whole day on screen, which is what he needs when he is at home */
