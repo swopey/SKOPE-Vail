@@ -1,4 +1,4 @@
-/* SKOPE map B55 */
+/* SKOPE map B56 */
 /*
   THE LIVE MAP. Faces the way you are going, zoomed in, with the dot and the
   line ahead of you, the way a maps app does.
@@ -225,7 +225,7 @@
   /* THE PLAN, DRAWN. The route source was being created and then never given
      anything, so this screen was satellite and a dot and nothing else. The
      day's runs are pulled out of the map file by name and laid down in order. */
-  var BUILD = 'B55';          /* kept in step with line 1 by the build check */
+  var BUILD = 'B56';          /* kept in step with line 1 by the build check */
   var CUTS = null;            /* the locked cut point for each transition */
   var RUNOUT = null;          /* the shared bottom line into a lift base */
   var LIFTEND = null;         /* which end of each lift is the base */
@@ -758,6 +758,40 @@
           var n = nearOn(l, exitPt);
           if (n.dist < bd2) { bd2 = n.dist; xPos = n; xP = p; }
         });
+      }
+
+      /* B56: THE LAST RUN OF THE DAY HAS NOTHING AFTER IT TO AIM AT.
+         With no exit point, a run stored as several pieces that all meet at
+         the spot you join picks whichever happens to sit first in the file.
+         Vail Village Catwalk (bottom) is two pieces leaving the same point:
+         one runs east and finishes 71m from Gondola One, which is the
+         village, the other runs west. The day drew the west one and ended
+         949m from where he was trying to get to, and he put a red X through
+         it: "that piece is coming from Lionshead to Vail Village. That
+         piece shouldn't be highlighted if you're going to Vail Village."
+         You finish a run at a lift, so among the pieces that start where you
+         join, take the one whose far end lands nearest a lift base. */
+      if (!exitPt && entryPt && eP !== null && st.geo.length > 1 && LIFTEND) {
+        var tie = [];
+        st.geo.forEach(function (l, p) {
+          if (Math.sqrt(nearOn(l, entryPt).dist) <= 30) tie.push(p);
+        });
+        if (tie.length > 1) {
+          var pickP = null, pickB = Infinity;
+          tie.forEach(function (p) {
+            var l = st.geo[p], n0 = nearOn(l, entryPt), fe = farEnd(l, n0);
+            var fp = fe && fe.pt ? fe.pt : l[l.length - 1];
+            var near2 = Infinity;
+            Object.keys(LIFTEND).forEach(function (k) {
+              var bse = LIFTEND[k] && LIFTEND[k].base;
+              if (!bse) return;
+              var dd = Math.sqrt(d2(fp, bse));
+              if (dd < near2) near2 = dd;
+            });
+            if (near2 < pickB) { pickB = near2; pickP = p; }
+          });
+          if (pickP !== null) { eP = pickP; ePos = nearOn(st.geo[pickP], entryPt); }
+        }
       }
 
       st.lines = [];
