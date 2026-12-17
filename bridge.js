@@ -1,4 +1,4 @@
-/* SKOPE bridge A11 - loads skope-trails.js itself if the page did not - 2026-12-16 */
+/* SKOPE bridge A12 - his rules for the runs Vail does not publish - 2026-12-16 */
 /*
   THE BRIDGE. His built screen on the outside, the real planner underneath.
 
@@ -18,7 +18,7 @@
   'use strict';
   var C, P, PR, READY = false, LAST = null, LIVE = null, DATA = null, TRAILS = null, PENDING = null, ASKED = false, LUNCHMISS = null;
   var FEEDT0 = Date.now(), LIVEIN = false, TRAILSIN = false, TRAILRAW = null, TRAILWHY = null;
-  var BUILDTAG = 'A11';
+  var BUILDTAG = 'A12';
   function FEEDSIN() { return LIVEIN && TRAILSIN; }
 
   var SYM = {e: '●', m: '■', b: '◆', x: '◆◆'};
@@ -193,7 +193,15 @@
            ' shut today, so this day does not go there.';
     }
     if (TRAILS && !TRAILS.stale && TRAILS.closedRuns.length) {
-      s += ' ' + TRAILS.closedRuns.length + ' runs are closed and are kept out of it';
+      var ruleShut = 0;
+      try {
+        if (window.SkopeTrails && window.SkopeTrails.closedByRule && LIVE && LIVE.count) {
+          ruleShut = window.SkopeTrails.closedByRule(TRAILS, function (pid) {
+            return LIVE.closedToday.indexOf(pid) < 0;
+          }).filter(function (n) { return TRAILS.closedRuns.indexOf(n) < 0; }).length;
+        }
+      } catch (e) {}
+      s += ' ' + (TRAILS.closedRuns.length + ruleShut) + ' runs are closed and are kept out of it';
       s += TRAILS.groomed.length ? ', and ' + TRAILS.groomed.length + ' were groomed overnight.' : '.';
     } else {
       /* SAY WHEN THE RUNS WERE NOT CHECKED.
@@ -436,6 +444,20 @@
       /* and which runs are shut, which the lift feed knows nothing about */
       if (TRAILS && !TRAILS.stale && TRAILS.closedRuns.length) {
         req.closedRuns = (req.closedRuns || []).concat(TRAILS.closedRuns);
+        /* HIS RULES FOR THE RUNS VAIL DOES NOT PUBLISH. The feed has no line
+           for Jake's Ride, GS Alley, the China to Blue Sky bridge and the
+           rest, so they were assumed open. He said what actually decides
+           them, and those conditions are read here against the lifts that
+           are turning. */
+        if (window.SkopeTrails && window.SkopeTrails.closedByRule) {
+          try {
+            var byRule = window.SkopeTrails.closedByRule(TRAILS, function (pid) {
+              if (!LIVE || !LIVE.count) return true;   /* no reading: do not shut anything on a guess */
+              return LIVE.closedToday.indexOf(pid) < 0;
+            });
+            if (byRule.length) req.closedRuns = req.closedRuns.concat(byRule);
+          } catch (e) {}
+        }
       }
       /* A LIFT LINE IS OPEN WHEN ITS LIFT TURNS. The trail feed carries no
          entry for "Chair 11 Line", so it takes its answer from lift 11. */

@@ -73,8 +73,65 @@
     "cheetahgully": "cheetah",
     "silkroadsiberiabowl": "silkroad",
     "silkroadmongoliabowl": "silkroad",
-    "avantipark": "avanti"
+    "avantipark": "avanti",
+    /* His call, 2026-12-16: "GS Alley could have used to have been called
+       Slalom Alley, and now it's called GS Alley." Same run, the feed is
+       still on the old name. The T-Bar condition below stays on top of
+       this, because the feed cannot know the lift is standing. */
+    "gsalley": "slalomalley"
   };
+
+  /* WHAT THE MOUNTAIN DOES NOT PUBLISH, HE KNOWS. His rules, 2026-12-16.
+     Vail's feed carries no line for these, so nothing could say whether they
+     were open and they were quietly assumed to be. These are his answers,
+     in his words, and they are conditions rather than fixed states, so they
+     track the day instead of going stale:
+
+       Top of 10 Access Road   open if Tin Pants is open. He considered
+                               Flap Jack too and ruled it out himself:
+                               "sometimes they won't count it from the top."
+       Jake's Ride             open if the Golden Peak Terrain Park is open.
+       China to Blue Sky       "only open whenever chair 36 and chair 37 are
+         Bridge                running. That is the only way that will be
+                               open." Tea Cup and Skyline, both, not either.
+       GS Alley                "if the Golden Peak T-Bar is open, GS Alley,
+       Fall Line               Fall Line and Golden Peak Race are open. Those
+       Golden Peak Race        are the only way those three would be open."
+                               He suspects GS Alley is what Vail now calls
+                               Slalom Alley, but would not call it certain,
+                               so it is a condition and not an alias.
+
+     Where the feed DOES carry the run, both have to agree: his condition can
+     shut something the feed calls open, because the feed does not know the
+     lift is standing. It is never used to open something the feed has shut. */
+  var DEPENDS = {
+    "Top of 10 Access Road":    { run: "Tin Pants" },
+    "Jake's Ride":              { run: "Golden Peak Terrain Park" },
+    "China to Blue Sky Bridge": { lifts: ["p36", "p37"] },
+    "GS Alley":                 { lifts: ["p16"] },
+    "Fall Line":                { lifts: ["p16"] },
+    "Golden Peak Race":         { lifts: ["p16"] }
+  };
+
+  /* Returns the runs his rules say are shut, given which lifts are turning.
+     liftRunning(pid) answers true/false; leave it out and only the
+     run-to-run rules are applied. */
+  function closedByRule(out, liftRunning) {
+    var shut = [];
+    Object.keys(DEPENDS).forEach(function (name) {
+      var d = DEPENDS[name], ok = null;
+      if (d.run) {
+        var parent = out.byRun[d.run];
+        if (parent) ok = !!parent.open;
+      }
+      if (d.lifts && typeof liftRunning === 'function') {
+        var all = d.lifts.every(function (p) { return liftRunning(p); });
+        ok = (ok === null) ? all : (ok && all);
+      }
+      if (ok === false) shut.push(name);
+    });
+    return shut;
+  }
 
   function sameLocalDay(iso) {
     if (!iso) return false;
@@ -135,5 +192,6 @@
       .catch(function () { return null; });
   }
 
-  return { load: load, read: read, FEED: FEED, liftLineNum: liftLineNum };
+  return { load: load, read: read, FEED: FEED, liftLineNum: liftLineNum,
+           closedByRule: closedByRule, DEPENDS: DEPENDS };
 }));
