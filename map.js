@@ -1,4 +1,4 @@
-/* SKOPE map B89 */
+/* SKOPE map B91 */
 /*
   THE LIVE MAP. Faces the way you are going, zoomed in, with the dot and the
   line ahead of you, the way a maps app does.
@@ -225,7 +225,7 @@
   /* THE PLAN, DRAWN. The route source was being created and then never given
      anything, so this screen was satellite and a dot and nothing else. The
      day's runs are pulled out of the map file by name and laid down in order. */
-  var BUILD = 'B89';          /* kept in step with line 1 by the build check */
+  var BUILD = 'B91';          /* kept in step with line 1 by the build check */
   var CUTS = null;            /* the locked cut point for each transition */
   var RUNOUT = null;          /* the shared bottom line into a lift base */
   var LIFTEND = null;         /* which end of each lift is the base */
@@ -960,7 +960,19 @@
          When the slice would be a scrap of the piece it is cut from, you did
          not join it there: you skied it. So come in at the far end. A real
          mid-run join is untouched, because that still leaves a proper slice. */
-      if (eP !== null && xP !== null && eP === xP && !(CUTS && CUTS[entryKey])) {
+      /* B91: a cut normally wins, but 12 m drawn out of a 677 m run is not
+         a decision anyone made. Where the slice a cut produces is under 5%
+         of the run and under 40 m, the cut is wrong and the run is entered
+         at its far end instead. */
+      var absurd = false;
+      if (eP !== null && xP !== null && eP === xP && CUTS && CUTS[entryKey]) {
+        var w9 = st.geo[eP], wl9 = 0, q9;
+        for (q9 = 0; q9 < w9.length - 1; q9++) wl9 += Math.sqrt(d2(w9[q9], w9[q9 + 1]));
+        var t9 = sliceLine(w9, ePos, xPos), tl9 = 0;
+        if (t9) for (q9 = 0; q9 < t9.length - 1; q9++) tl9 += Math.sqrt(d2(t9[q9], t9[q9 + 1]));
+        if (wl9 > 250 && tl9 < wl9 * 0.05 && tl9 < 40) absurd = true;
+      }
+      if (eP !== null && xP !== null && eP === xP && (absurd || !(CUTS && CUTS[entryKey]))) {
         var whole = st.geo[eP], wholeLen = 0, q;
         for (q = 0; q < whole.length - 1; q++) wholeLen += Math.sqrt(d2(whole[q], whole[q + 1]));
         var trial = sliceLine(whole, ePos, xPos), trialLen = 0;
@@ -1653,6 +1665,23 @@
            cap at all. */
         if (!mine && len > (pr.locked ? m * 2.5 + 60 : m * 1.4 + 30)) return;
         /* and when one of his own lines reaches both ends, it wins. */
+        /* B90: YOU DO NOT SKI THE CABLE. On one lap he put red over a line
+           running beside the run, sitting exactly on the Avanti cable. A
+           join that lies along a lift line is the drawing following the
+           wrong thing, so it is not a candidate. */
+        var onCable = 0, cq;
+        for (cq = 0; cq < cut.length; cq++) {
+          var near2 = Infinity;
+          LINES.features.forEach(function (lf) {
+            if ((lf.properties || {}).k !== 'lift') return;
+            var lg = lf.geometry && lf.geometry.coordinates;
+            if (!lg || lg.length < 2) return;
+            var nn2 = Math.sqrt(nearOn(lg, cut[cq]).dist);
+            if (nn2 < near2) near2 = nn2;
+          });
+          if (near2 <= 15) onCable++;
+        }
+        if (cut.length > 3 && onCable / cut.length >= 0.88) return;
         var score = da + db - (pr.locked ? 1000 : 0) - (mine ? 100000 : 0);
         if (score < bbest) { bbest = score; bridge = cut; }
       });
