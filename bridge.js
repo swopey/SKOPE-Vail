@@ -1,4 +1,4 @@
-/* SKOPE bridge A10 - says which build and why no trail reading - 2026-12-16 */
+/* SKOPE bridge A11 - loads skope-trails.js itself if the page did not - 2026-12-16 */
 /*
   THE BRIDGE. His built screen on the outside, the real planner underneath.
 
@@ -18,7 +18,7 @@
   'use strict';
   var C, P, PR, READY = false, LAST = null, LIVE = null, DATA = null, TRAILS = null, PENDING = null, ASKED = false, LUNCHMISS = null;
   var FEEDT0 = Date.now(), LIVEIN = false, TRAILSIN = false, TRAILRAW = null, TRAILWHY = null;
-  var BUILDTAG = 'A10';
+  var BUILDTAG = 'A11';
   function FEEDSIN() { return LIVEIN && TRAILSIN; }
 
   var SYM = {e: '●', m: '■', b: '◆', x: '◆◆'};
@@ -567,19 +567,39 @@
        READING and put Simba and Born Free upper in anyway. The fetch needs
        nothing from the graph; only reading it does. So pull it immediately,
        alongside the lift feed, and read it when the graph is ready. */
-    if (window.SkopeTrails && window.SkopeTrails.FEED) {
-      try {
-        TRAILWHY = 'still downloading';
-        TRAILRAW = fetch(window.SkopeTrails.FEED + '?t=' + Math.floor(Date.now() / 300000))
-          .then(function (r) {
-            if (!r.ok) { TRAILWHY = 'feed answered ' + r.status; return null; }
-            return r.json();
-          })
-          .catch(function (e) { TRAILWHY = 'fetch blocked: ' + (e && e.message ? e.message : 'no reason'); return null; });
-      } catch (e) { TRAILRAW = null; TRAILWHY = 'fetch threw'; }
-    } else {
-      TRAILWHY = 'skope-trails.js not loaded on this page';
-    }
+    /* FETCH THE TRAIL READER ITSELF IF THE PAGE NEVER ASKED FOR IT.
+       The page served at the root is an older copy that predates the line
+       that pulls in skope-trails.js, so the browser never requested the
+       file and the whole run check quietly did not exist - every day came
+       back saying NO LIVE TRAIL READING however many times the feed was
+       fixed. Rather than reship a megabyte of HTML, ask for the one file
+       here when it is missing. On a page that already has it, nothing
+       changes. */
+    TRAILRAW = (function () {
+      if (window.SkopeTrails && window.SkopeTrails.FEED) return Promise.resolve(true);
+      TRAILWHY = 'fetching skope-trails.js';
+      return new Promise(function (res) {
+        try {
+          var sc = document.createElement('script');
+          sc.src = 'skope-trails.js';
+          sc.onload = function () {
+            if (window.SkopeTrails && window.SkopeTrails.FEED) res(true);
+            else { TRAILWHY = 'skope-trails.js loaded but gave nothing'; res(false); }
+          };
+          sc.onerror = function () { TRAILWHY = 'skope-trails.js is not on the server'; res(false); };
+          document.head.appendChild(sc);
+        } catch (e) { TRAILWHY = 'could not ask for skope-trails.js'; res(false); }
+      });
+    })().then(function (okTrails) {
+      if (!okTrails) return null;
+      TRAILWHY = 'still downloading';
+      return fetch(window.SkopeTrails.FEED + '?t=' + Math.floor(Date.now() / 300000))
+        .then(function (r) {
+          if (!r.ok) { TRAILWHY = 'feed answered ' + r.status; return null; }
+          return r.json();
+        })
+        .catch(function (e) { TRAILWHY = 'fetch blocked: ' + (e && e.message ? e.message : 'no reason'); return null; });
+    });
     if (window.SkopeLive && window.SkopeLive.load) {
       try {
         window.SkopeLive.load().then(function (s) { LIVE = s; LIVEIN = true; },
@@ -594,13 +614,16 @@
         DATA = d; C.load(d); READY = true; wire();
         /* WHICH RUNS ARE ACTUALLY OPEN. Needs the graph first, because it asks
            the feed about the runs this planner can actually route through. */
-        if (window.SkopeTrails && window.SkopeTrails.read) {
+        if (TRAILRAW) {
           var names = {};
           d.legs.forEach(function (L) { L.r.forEach(function (r) { names[r] = 1; }); });
           var list = Object.keys(names);
           try {
             (TRAILRAW || Promise.resolve(null)).then(function (j) {
               if (!j) { TRAILS = null; TRAILSIN = true; return; }
+              if (!window.SkopeTrails || !window.SkopeTrails.read) {
+                TRAILWHY = 'no reader'; TRAILS = null; TRAILSIN = true; return;
+              }
               TRAILS = window.SkopeTrails.read(j, list);
               if (!TRAILS) TRAILWHY = 'feed arrived but could not be read';
               else if (TRAILS.stale) TRAILWHY = 'feed is from another day (' + (j.Date || '?') + ')';
