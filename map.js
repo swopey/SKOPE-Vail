@@ -1,4 +1,4 @@
-/* SKOPE map B76 */
+/* SKOPE map B79 */
 /*
   THE LIVE MAP. Faces the way you are going, zoomed in, with the dot and the
   line ahead of you, the way a maps app does.
@@ -225,7 +225,7 @@
   /* THE PLAN, DRAWN. The route source was being created and then never given
      anything, so this screen was satellite and a dot and nothing else. The
      day's runs are pulled out of the map file by name and laid down in order. */
-  var BUILD = 'B76';          /* kept in step with line 1 by the build check */
+  var BUILD = 'B79';          /* kept in step with line 1 by the build check */
   var CUTS = null;            /* the locked cut point for each transition */
   var RUNOUT = null;          /* the shared bottom line into a lift base */
   var LIFTEND = null;         /* which end of each lift is the base */
@@ -647,6 +647,22 @@
                  (nx ? (nx.kind === 'lift' ? '@' + nx.key : nx.key) : '');
       if (nx && CUTS && CUTS[ckey]) {
         exitPt = CUTS[ckey];
+        /* B79: A CUT HAS TO SIT WHERE THE TWO RUNS ACTUALLY MEET.
+           The cut for Cub's Way onto Lodgepole Gulch was 101 m off Lodgepole
+           Gulch, so the run was entered 242 m down from its top and the
+           merge he drew twice came out as a gap. A cut that misses the run
+           it names is not a decision about where to leave, it is a wrong
+           number, and the two lines themselves say where they touch. Only a
+           run-to-run cut is moved, only when it misses by more than 40 m,
+           and only onto a junction the two lines genuinely share. */
+        if (nx.kind === 'run' && st.kind === 'run' && nx.geo && nx.geo.length) {
+          var offBy = Infinity;
+          nx.geo.forEach(function (l) { offBy = Math.min(offBy, Math.sqrt(nearOn(l, exitPt).dist)); });
+          if (offBy > 40) {
+            var jn = junction(st.geo, nx.geo);
+            if (jn && jn.dist <= 25) exitPt = jn.a.pos.pt;
+          }
+        }
       } else if (nx && nx.kind === 'lift') {
         /* WHISKEY JACK'S Y. Two tops (top of 14, and top of 9 and 36) join
            into one trunk that is just Whiskey Jack. You ski the trunk to its
@@ -1426,7 +1442,16 @@
           if (d < bd) { bd = d; li = k; pi = j; }
         }
       });
-      if (li < 0 || bd < 12 || bd > 400) return;
+      /* B78: SHAVE A FEW METRES, DO NOT EAT THE RUN.
+         This pass straightens the last stretch into a chair. With the chair
+         400 m away and 300 m of walking back allowed, it took 284 m off the
+         bottom of Columbine to straighten an approach that is not an
+         approach at all: from there you ski Lodgepole Gulch and his own
+         Bottom of #2 piece into Avanti. That is what left Columbine drawn as
+         its top half with 582 m of nothing after it, the worst gap on the
+         mountain. It only earns a shave when the run genuinely arrives at
+         the chair, and then only a short one. */
+      if (li < 0 || bd < 12 || bd > 120) return;
       var line = st.lines[li];
       /* only a tail end is worth trimming; a point mid-line is a crossing */
       if (pi < line.length - 1 && pi > 0) {
@@ -1441,8 +1466,11 @@
         var d = (v1x * v2x + v1y * v2y) / (n1 * n2);
         return Math.acos(Math.max(-1, Math.min(1, d)));
       }
+      var lineLen = 0, w;
+      for (w = 0; w < line.length - 1; w++) lineLen += Math.sqrt(d2(line[w], line[w + 1]));
+      var giveUp = Math.min(60, lineLen * 0.15);
       var bestJ = pi, bestA = ang(line[Math.max(0, pi - 1)], line[pi], base), back = 0;
-      for (var j = pi - 1; j > 0 && back < 300; j--) {
+      for (var j = pi - 1; j > 0 && back < giveUp; j--) {
         back += Math.sqrt(d2(line[j], line[j + 1]));
         var a = ang(line[j - 1], line[j], base);
         if (a < bestA - 0.12) { bestA = a; bestJ = j; }
@@ -1583,6 +1611,62 @@
         var score = da + db - (pr.locked ? 1000 : 0);
         if (score < bbest) { bbest = score; bridge = cut; }
       });
+      /* B77: TWO LINES WHEN ONE WILL NOT DO.
+         Off Columbine the way down is a short stretch of Upper Lion's Way
+         and then Lodgepole Gulch, and NO single surveyed line comes near
+         both ends of that gap, so the map ruled 302 m of nothing across it.
+         He wrote the rule three times: "merge right onto Lodgepole Gulch,
+         and then keep straight onto Gitalong Road." So when one line cannot
+         carry a join, try two that touch each other. The junction is the
+         safety: both halves are surveyed lines that genuinely meet, so no
+         route is invented, and the length cap still has to pass. */
+      if (!bridge) {
+        var nearA = [], nearB = [];
+        LINES.features.forEach(function (f) {
+          var pr = f.properties || {}, g2 = f.geometry;
+          if (!g2 || g2.type !== 'LineString' || g2.coordinates.length < 2) return;
+          if (pr.k === 'lift' || pr.nr) return;
+          var l = g2.coordinates;
+          var na2 = nearOn(l, pA), nb2 = nearOn(l, pB);
+          var dA = Math.sqrt(na2.dist), dB = Math.sqrt(nb2.dist);
+          if (dA <= 30) nearA.push({l: l, pos: na2, pr: pr, d: dA});
+          if (dB <= 75) nearB.push({l: l, pos: nb2, pr: pr, d: dB});
+        });
+        /* a thinned copy of each line, so finding where two lines touch
+           stays cheap enough to do on every gap in the browser */
+        function thin(l, n) {
+          var st = Math.max(1, Math.floor(l.length / n)), o = [], z;
+          for (z = 0; z < l.length; z += st) o.push(l[z]);
+          if (o[o.length - 1] !== l[l.length - 1]) o.push(l[l.length - 1]);
+          return o;
+        }
+        var b2 = null, b2best = Infinity;
+        nearA.forEach(function (X) {
+          var tx = thin(X.l, 25);
+          nearB.forEach(function (Y) {
+            if (X.l === Y.l) return;
+            var ty = thin(Y.l, 80), md = Infinity, mp = null, i2, j2;
+            for (i2 = 0; i2 < tx.length; i2++)
+              for (j2 = 0; j2 < ty.length; j2++) {
+                var dd2 = d2(tx[i2], ty[j2]);
+                if (dd2 < md) { md = dd2; mp = tx[i2]; }
+              }
+            if (mp === null) return;
+            var onY = nearOn(Y.l, mp), onX = nearOn(X.l, onY.pt);
+            if (Math.sqrt(d2(onX.pt, onY.pt)) > 20) return;
+            var c1 = sliceLine(X.l, X.pos, onX);
+            var c2 = sliceLine(Y.l, onY, Y.pos);
+            if (!c1 || !c2 || c1.length < 2 || c2.length < 2) return;
+            var tot = 0, q2;
+            for (q2 = 0; q2 < c1.length - 1; q2++) tot += Math.sqrt(d2(c1[q2], c1[q2 + 1]));
+            for (q2 = 0; q2 < c2.length - 1; q2++) tot += Math.sqrt(d2(c2[q2], c2[q2 + 1]));
+            if (tot > m * 2.2 + 60) return;
+            var sc = X.d + Y.d + tot * 0.05 - ((X.pr.locked || Y.pr.locked) ? 1000 : 0);
+            if (sc < b2best) { b2best = sc; b2 = c1.concat(c2.slice(1)); }
+          });
+        });
+        if (b2) bridge = b2;
+      }
       if (bridge) {
         /* THE NEXT STEP STARTS WHERE THE JOIN ARRIVES.
            Bear Tree's drawn line began 7m BELOW the point the join reaches,
@@ -1669,7 +1753,7 @@
         out.push({type: 'Feature',
           geometry: {type: 'LineString', coordinates: full},
           properties: {kind: 'run', col: stepColour(sA.lap, laps, sA.within),
-                       off: 0, w: passWidth(), lap: sA.lap, step: g + 1, label: ''}});
+                       off: 0, w: passWidth(), lap: sA.lap, step: g + 1, nm: sA.key, origin: 'bridge', label: ''}});
         continue;
       }
       /* B68: NEVER RULE A STRAIGHT LINE ACROSS THE MOUNTAIN.
@@ -1691,7 +1775,7 @@
       out.push({type: 'Feature',
         geometry: {type: 'LineString', coordinates: [pA, pB]},
         properties: {kind: 'run', col: stepColour(sA.lap, laps, sA.within),
-                     off: 0, w: passWidth(), lap: sA.lap, step: g + 1, label: ''}});
+                     off: 0, w: passWidth(), lap: sA.lap, step: g + 1, nm: sA.key, origin: 'bridge', label: ''}});
     }
 
     /* NOTHING ELSE GETS DRAWN.
@@ -1937,7 +2021,7 @@
         out.push({type: 'Feature',
           geometry: {type: 'LineString', coordinates: line},
           properties: {kind: st.kind, col: stepColour(st.lap, laps, st.within),
-                       off: off, w: w, lap: st.lap, step: i + 1,
+                       off: off, w: w, lap: st.lap, step: i + 1, nm: st.key, origin: st.kind === 'lift' ? 'lift' : 'mainline',
                        label: j === 0 ? tag : ''}});
       });
     });
@@ -1945,7 +2029,7 @@
       out.push({type: 'Feature',
         geometry: {type: 'LineString', coordinates: e.line},
         properties: {kind: 'run', col: stepColour(e.st.lap, laps, e.st.within),
-                     off: 0, w: passWidth(), lap: e.st.lap, step: 0, label: ''}});
+                     off: 0, w: passWidth(), lap: e.st.lap, step: 0, nm: e.st.key, origin: 'tip', label: ''}});
     });
     /* B67: AND THE JOINS GET SMOOTHED TOO.
        The easing ran on the runs themselves but not on the join lines the
