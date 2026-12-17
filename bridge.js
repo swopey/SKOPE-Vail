@@ -1,4 +1,4 @@
-/* SKOPE bridge A5 - asks about lunch, once - 2026-12-16 */
+/* SKOPE bridge A6 - lunch: asks once, never dead ends - 2026-12-16 */
 /*
   THE BRIDGE. His built screen on the outside, the real planner underneath.
 
@@ -350,6 +350,10 @@
     return names;
   }
 
+  function req0Venue(parsed) {
+    return (parsed && parsed.lunch && parsed.lunch[0]) ? parsed.lunch[0] : 'that lunch stop';
+  }
+
   function askLunch(text) {
     PENDING = text;
     ASKED = false;
@@ -431,15 +435,45 @@
          cannot put you there inside the window, so the whole day came back
          empty and the screen said no legal day fits. Build it without the
          stop and say which part could not be honoured. */
+      /* THE PLACE HE ASKED FOR, EVEN IF NOT THE MINUTE.
+         His rule, 2026-12-16: every restaurant and landmark needs a clear way
+         in and a clear way out, by lift or skied to, and it must not dead
+         end. Mid-Vail at half twelve returned no day at all - not because
+         Mid-Vail is unreachable, it sits at the top of Gondola One and the
+         foot of 3 and 4, but because that one minute could not be hit and the
+         whole day collapsed. So the TIME gives before the PLACE does: try
+         either side of what he asked, in ten minute steps, and only drop the
+         stop altogether when the place itself cannot be worked in. */
       if (!plan && req.lunch) {
-        var noPin = {}; for (var kk in req) noPin[kk] = req[kk];
-        noPin.lunch = null;
-        plan = P.build(noPin);
-        if (plan) {
-          req = noPin;
-          LUNCHMISS = 'I could not fit ' + (parsed.lunch ? parsed.lunch[0] : 'that lunch') +
-            ' at ' + (parsed.lunch ? parsed.lunch[1] : 'that time') +
-            ' into the day, so this one has no lunch stop. Tell me another place or time and I will try again.';
+        var hhmm = function (m) {
+          m = ((Math.round(m) % 1440) + 1440) % 1440;
+          return ('0' + Math.floor(m / 60)).slice(-2) + ':' + ('0' + (m % 60)).slice(-2);
+        };
+        var asked = PR.clock ? req.lunch[1] : req.lunch[1];
+        var hm0 = String(asked).match(/^(\d{1,2}):(\d{2})/);
+        var base0 = hm0 ? (+hm0[1]) * 60 + (+hm0[2]) : null;
+        var nudges = [10, -10, 20, -20, 30, -30, 45, -45];
+        if (base0 !== null) {
+          for (var ni = 0; ni < nudges.length && !plan; ni++) {
+            var alt = {}; for (var k2 in req) alt[k2] = req[k2];
+            alt.lunch = [req.lunch[0], hhmm(base0 + nudges[ni])];
+            try { plan = P.build(alt); } catch (e2) { plan = null; }
+            if (plan) {
+              req = alt;
+              LUNCHMISS = 'I could not seat you at ' + alt.lunch[0] + ' at ' + asked +
+                ', so this day has you there at ' + alt.lunch[1] + ' instead.';
+            }
+          }
+        }
+        if (!plan) {
+          var noPin = {}; for (var kk in req) noPin[kk] = req[kk];
+          noPin.lunch = null;
+          try { plan = P.build(noPin); } catch (e3) { plan = null; }
+          if (plan) {
+            req = noPin;
+            LUNCHMISS = 'I could not work ' + req0Venue(parsed) + ' into this day at all, ' +
+              'so it has no lunch stop. Name another place and I will try again.';
+          }
         }
       }
       LAST = {req: req, parsed: parsed, plan: plan};
