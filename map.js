@@ -1,4 +1,4 @@
-/* SKOPE map B82 */
+/* SKOPE map B84 */
 /*
   THE LIVE MAP. Faces the way you are going, zoomed in, with the dot and the
   line ahead of you, the way a maps app does.
@@ -225,7 +225,7 @@
   /* THE PLAN, DRAWN. The route source was being created and then never given
      anything, so this screen was satellite and a dot and nothing else. The
      day's runs are pulled out of the map file by name and laid down in order. */
-  var BUILD = 'B82';          /* kept in step with line 1 by the build check */
+  var BUILD = 'B84';          /* kept in step with line 1 by the build check */
   var CUTS = null;            /* the locked cut point for each transition */
   var RUNOUT = null;          /* the shared bottom line into a lift base */
   var LIFTEND = null;         /* which end of each lift is the base */
@@ -538,7 +538,15 @@
     var steps = [];
     plan.rows.forEach(function (r) {
       if (r.kind === 'lift') {
-        if (liftsBy[r.pid]) steps.push({kind: 'lift', key: r.pid, geo: liftsBy[r.pid]});
+        /* B83: A MID-STATION IS STILL THE SAME CABLE. Riva Bahn's mid
+           station rides as p6m and nothing on the map is filed under that
+           name, so the ride was dropped from the drawing and the run before
+           it sat straight against the run after it. That is what made Gopher
+           Hill look as though it joined the Golden Peak Terrain Park, which
+           he marked with an X: "it's not a connection." It never was one.
+           There is a lift in between, and now it gets drawn. */
+        var pidGeo = liftsBy[r.pid] || liftsBy[String(r.pid).replace(/[a-z]+$/, '')];
+        if (pidGeo) steps.push({kind: 'lift', key: r.pid, geo: pidGeo});
       } else if (r.kind === 'ski' && r.runs) {
         r.runs.forEach(function (run) {
           if (runsBy[run]) steps.push({kind: 'run', key: run, geo: runsBy[run], z: ZBY[run] || null, lk: LOCKEDBY[run] || null});
@@ -1858,6 +1866,35 @@
         if (after < 12 || before < 25 || (after > before && after > 150)) return l;
         return l.slice(0, bi + 1);
       });
+
+    /* B84: A RUN'S LINE HAS TO LIE ON THAT RUN.
+       Two laps drew Lower Lion's Way as a 157 m stub heading the wrong way
+       out of the junction, because a piece of Cub's Way, which starts at the
+       same point, got welded onto it. He crossed it out in red: "why is that
+       even here, it shouldn't be in there." He was right. This runs last,
+       after every weld and trim, so whatever put it there, the test is the
+       same: a line drawn for a run has to sit on that run's own surveyed
+       geometry. Anything that wanders off it is not that run. */
+    steps.forEach(function (st) {
+      if (st.kind !== 'run' || !st.lines || !st.lines.length || !st.geo || !st.geo.length) return;
+      var kept = st.lines.filter(function (l) {
+        if (!l || l.length < 2) return false;
+        var on = 0, tot = 0, q, w;
+        for (q = 0; q < l.length; q++) {
+          var bd2 = Infinity;
+          for (w = 0; w < st.geo.length; w++) {
+            var nn = Math.sqrt(nearOn(st.geo[w], l[q]).dist);
+            if (nn < bd2) bd2 = nn;
+          }
+          tot++; if (bd2 <= 30) on++;
+        }
+        return on / tot >= 0.6;
+      });
+      /* and if NOTHING it drew sits on the run, fall back to the run's own
+         line rather than leaving the wrong one on the map */
+      st.lines = kept.length ? kept : [st.geo[0]];
+    });
+
     });
 
     /* B61: NO FORKS. Off the top of Avanti, Eagle's Nest Ridge was drawn as
