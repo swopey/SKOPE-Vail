@@ -1,4 +1,4 @@
-/* SKOPE map B84 */
+/* SKOPE map B85 */
 /*
   THE LIVE MAP. Faces the way you are going, zoomed in, with the dot and the
   line ahead of you, the way a maps app does.
@@ -225,7 +225,7 @@
   /* THE PLAN, DRAWN. The route source was being created and then never given
      anything, so this screen was satellite and a dot and nothing else. The
      day's runs are pulled out of the map file by name and laid down in order. */
-  var BUILD = 'B84';          /* kept in step with line 1 by the build check */
+  var BUILD = 'B85';          /* kept in step with line 1 by the build check */
   var CUTS = null;            /* the locked cut point for each transition */
   var RUNOUT = null;          /* the shared bottom line into a lift base */
   var LIFTEND = null;         /* which end of each lift is the base */
@@ -545,7 +545,24 @@
            Hill look as though it joined the Golden Peak Terrain Park, which
            he marked with an X: "it's not a connection." It never was one.
            There is a lift in between, and now it gets drawn. */
-        var pidGeo = liftsBy[r.pid] || liftsBy[String(r.pid).replace(/[a-z]+$/, '')];
+        var pidGeo = liftsBy[r.pid];
+        if (!pidGeo) {
+          /* B85: RIDING TO THE MID STATION COLOURS THE RIDE TO THE MID
+             STATION. B83 lent the mid-station ride the parent chair's cable
+             so it would be drawn at all, but it lent the WHOLE cable, so a
+             lap that got off halfway up lit Riva Bahn end to end. His words:
+             "if you're only going to the mid station, you only need to colour
+             the lift to the mid station part, period." The sub-ride has its
+             own two ends on file, so the cable is cut to them. */
+          var pg = liftsBy[String(r.pid).replace(/[a-z]+$/, '')];
+          var en = LIFTEND && LIFTEND[r.pid];
+          if (pg && en && en.base && en.top) {
+            pidGeo = pg.map(function (l) {
+              var cut = sliceLine(l, nearOn(l, en.base), nearOn(l, en.top));
+              return (cut && cut.length > 1) ? cut : l;
+            });
+          } else pidGeo = pg;
+        }
         if (pidGeo) steps.push({kind: 'lift', key: r.pid, geo: pidGeo});
       } else if (r.kind === 'ski' && r.runs) {
         r.runs.forEach(function (run) {

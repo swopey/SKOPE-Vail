@@ -44,6 +44,20 @@
         var nc = cur.c + pm;
         if (nc < (best[L.to] === undefined ? Infinity : best[L.to]) - 1e-9) {
           best[L.to] = nc;
+          /* B82 data: two runs he says do not join never land back to back,
+             however the day happens to be stitched together. */
+          var __lastSki = null;
+          for (var __z = cur.moves.length - 1; __z >= 0; __z--)
+            if (cur.moves[__z].kind === 'ski' && cur.moves[__z].runs && cur.moves[__z].runs.length) {
+              __lastSki = cur.moves[__z].runs[cur.moves[__z].runs.length - 1]; break;
+            }
+          if (__lastSki && L.runs && L.runs.length) {
+            var __NL = [];
+            try { __NL = (typeof window !== 'undefined' && window.SKOPE_NOLINK) ||
+                         (typeof global !== 'undefined' && global.SKOPE_NOLINK) || []; } catch (e) { __NL = []; }
+            for (var __y = 0; __y < __NL.length; __y++)
+              if (__NL[__y][0] === __lastSki && __NL[__y][1] === L.runs[0]) return;
+          }
           pq.push({c: nc, at: L.to, moves: cur.moves.concat([{kind: 'ski', runs: L.runs, minutes: pm, to: L.to}])});
         }
       });
@@ -705,11 +719,21 @@
     if (plan.rise > 60000) bad.push(Math.round(plan.rise) + ' ft, past his all-out ceiling');
     // Name what was left out. A skier who asked for an area and silently did
     // not get one of its lifts deserves to be told which, and why.
+    /* SAY IT ONCE. Every dropped area added its own copy of the same
+       sentence, so the card came back reading "out of reach at this level,
+       so left out:" eight times over in one run-on paragraph. One sentence,
+       one list, no repeats. */
+    var droppedLifts = [], seenDrop = {};
     plan.rows.forEach(function (r) {
-      if (r.kind === 'dropped')
-        note.push('out of reach at this level, so left out: ' +
-                  r.lifts.map(function (p) { return M.liftName(p) + ' ' + M.num(p); }).join(', '));
+      if (r.kind !== 'dropped' || !r.lifts) return;
+      r.lifts.forEach(function (p) {
+        if (seenDrop[p]) return;
+        seenDrop[p] = 1;
+        droppedLifts.push(M.liftName(p) + ' ' + M.num(p));
+      });
     });
+    if (droppedLifts.length)
+      note.push('out of reach at this level, so left out: ' + droppedLifts.join(', '));
     return {bad: bad, note: note, ok: !bad.length};
   }
 
