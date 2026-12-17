@@ -1,4 +1,4 @@
-/* SKOPE map B79 */
+/* SKOPE map B82 */
 /*
   THE LIVE MAP. Faces the way you are going, zoomed in, with the dot and the
   line ahead of you, the way a maps app does.
@@ -225,7 +225,7 @@
   /* THE PLAN, DRAWN. The route source was being created and then never given
      anything, so this screen was satellite and a dot and nothing else. The
      day's runs are pulled out of the map file by name and laid down in order. */
-  var BUILD = 'B79';          /* kept in step with line 1 by the build check */
+  var BUILD = 'B82';          /* kept in step with line 1 by the build check */
   var CUTS = null;            /* the locked cut point for each transition */
   var RUNOUT = null;          /* the shared bottom line into a lift base */
   var LIFTEND = null;         /* which end of each lift is the base */
@@ -1595,7 +1595,20 @@
            ski. So the nearness is loose and the WANDER is tight: the traced
            stretch has to be close to the length of the gap itself, which
            means it genuinely goes the same way. */
-        if (da > 55 || db > 55) return;
+        /* B81: AT A CHAIR YOU WALK THE LAST FEW METRES. 55 m from a lift
+           terminal missed the walk across Mid-Vail from Gondola One to
+           Mountaintop by two metres, and the line that carries it, Overeasy,
+           was right there. A terminal gets 80 m; mid-run still gets 55. */
+        /* B82: A PIECE HE DREW FOR THIS EXACT STEP WINS OUTRIGHT.
+           He marked up sixteen joins one by one, and each stroke is for the
+           one transition it was drawn on. A piece named "<from> > <to>" says
+           so, and his hand-drawn ends sit where he put them, not within a
+           tolerance I chose, so it is matched by NAME and the nearness and
+           the length rules do not apply to it. */
+        var want = sA.key + ' > ' + sB.key;
+        var mine = (pr.n === want || pr.nm === want);
+        var lim = mine ? 220 : ((sA.kind === 'lift' || sB.kind === 'lift') ? 80 : 55);
+        if (da > lim || db > lim) return;
         var cut = sliceLine(l, na, nb);
         if (!cut || cut.length < 2) return;
         var len = 0, z;
@@ -1608,7 +1621,7 @@
            locked=1 is his line, so the length rule does not apply to it. */
         if (!pr.locked && len > m * 1.4 + 30) return;
         /* and when one of his own lines reaches both ends, it wins. */
-        var score = da + db - (pr.locked ? 1000 : 0);
+        var score = da + db - (pr.locked ? 1000 : 0) - (mine ? 100000 : 0);
         if (score < bbest) { bbest = score; bridge = cut; }
       });
       /* B77: TWO LINES WHEN ONE WILL NOT DO.
@@ -1629,8 +1642,10 @@
           var l = g2.coordinates;
           var na2 = nearOn(l, pA), nb2 = nearOn(l, pB);
           var dA = Math.sqrt(na2.dist), dB = Math.sqrt(nb2.dist);
-          if (dA <= 30) nearA.push({l: l, pos: na2, pr: pr, d: dA});
-          if (dB <= 75) nearB.push({l: l, pos: nb2, pr: pr, d: dB});
+          /* at a chair you walk the last few metres, so a terminal is allowed
+             to be further from the nearest line than a point mid-run is */
+          if (dA <= (sA.kind === 'lift' ? 80 : 30)) nearA.push({l: l, pos: na2, pr: pr, d: dA});
+          if (dB <= 80) nearB.push({l: l, pos: nb2, pr: pr, d: dB});
         });
         /* a thinned copy of each line, so finding where two lines touch
            stays cheap enough to do on every gap in the browser */
