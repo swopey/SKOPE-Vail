@@ -1,4 +1,4 @@
-/* SKOPE map B91 */
+/* SKOPE map B92 */
 /*
   THE LIVE MAP. Faces the way you are going, zoomed in, with the dot and the
   line ahead of you, the way a maps app does.
@@ -225,7 +225,7 @@
   /* THE PLAN, DRAWN. The route source was being created and then never given
      anything, so this screen was satellite and a dot and nothing else. The
      day's runs are pulled out of the map file by name and laid down in order. */
-  var BUILD = 'B91';          /* kept in step with line 1 by the build check */
+  var BUILD = 'B92';          /* kept in step with line 1 by the build check */
   var CUTS = null;            /* the locked cut point for each transition */
   var RUNOUT = null;          /* the shared bottom line into a lift base */
   var LIFTEND = null;         /* which end of each lift is the base */
@@ -1615,8 +1615,17 @@
          when a surveyed line goes the same way is drawing something nobody
          skis. So before drawing the straight one, look for a line that comes
          close to BOTH ends and take the stretch of it in between. */
+      /* B92: YOU DO NOT SKI BETWEEN TWO LIFT TERMINALS.
+         Getting off #6 and onto #11 is 126 m of walking across a flat. The
+         line search was answering that with roughly 300 m borrowed off Flap
+         Jack, swinging out and back, plus a dangling stub beside it. His rule
+         is explicit: nothing gets borrowed or invented to close a gap, and a
+         line nobody skis is worse than the gap itself. So when BOTH sides of
+         a join are lifts, the join is the direct line between the two
+         terminals or it is nothing at all. */
+      var liftToLift = (sA.kind === 'lift' && sB.kind === 'lift');
       var bridge = null, bbest = Infinity;
-      LINES.features.forEach(function (f) {
+      if (!liftToLift) LINES.features.forEach(function (f) {
         var pr = f.properties || {}, g2 = f.geometry;
         if (!g2 || g2.type !== 'LineString' || g2.coordinates.length < 2) return;
         if (pr.k === 'lift' || pr.nr) return;
@@ -1694,7 +1703,7 @@
          carry a join, try two that touch each other. The junction is the
          safety: both halves are surveyed lines that genuinely meet, so no
          route is invented, and the length cap still has to pass. */
-      if (!bridge) {
+      if (!bridge && !liftToLift) {
         var nearA = [], nearB = [];
         LINES.features.forEach(function (f) {
           var pr = f.properties || {}, g2 = f.geometry;
