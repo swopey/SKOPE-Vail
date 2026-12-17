@@ -1,4 +1,4 @@
-/* SKOPE bridge A9 - pulls the trail feed from the off - 2026-12-16 */
+/* SKOPE bridge A10 - says which build and why no trail reading - 2026-12-16 */
 /*
   THE BRIDGE. His built screen on the outside, the real planner underneath.
 
@@ -17,7 +17,8 @@
 (function () {
   'use strict';
   var C, P, PR, READY = false, LAST = null, LIVE = null, DATA = null, TRAILS = null, PENDING = null, ASKED = false, LUNCHMISS = null;
-  var FEEDT0 = Date.now(), LIVEIN = false, TRAILSIN = false, TRAILRAW = null;
+  var FEEDT0 = Date.now(), LIVEIN = false, TRAILSIN = false, TRAILRAW = null, TRAILWHY = null;
+  var BUILDTAG = 'A10';
   function FEEDSIN() { return LIVEIN && TRAILSIN; }
 
   var SYM = {e: '●', m: '■', b: '◆', x: '◆◆'};
@@ -200,9 +201,8 @@
          with it, so a day carrying Simba, Born Free upper and Mill Creek
          Road - all shut - read as though it had been checked. Silence was
          the bug. */
-      s += ' NO LIVE TRAIL READING' +
-           (TRAILS && TRAILS.stale ? ' (the one on offer is from another day)' : '') +
-           ', so which runs are open has NOT been checked.';
+      s += ' NO LIVE TRAIL READING [' + BUILDTAG + ': ' + (TRAILWHY || 'unknown') +
+           '], so which runs are open has NOT been checked.';
     }
     if (LIVE.stale) s += ' That reading is old, so treat the lines as a guess.';
     return s;
@@ -569,10 +569,16 @@
        alongside the lift feed, and read it when the graph is ready. */
     if (window.SkopeTrails && window.SkopeTrails.FEED) {
       try {
+        TRAILWHY = 'still downloading';
         TRAILRAW = fetch(window.SkopeTrails.FEED + '?t=' + Math.floor(Date.now() / 300000))
-          .then(function (r) { return r.ok ? r.json() : null; })
-          .catch(function () { return null; });
-      } catch (e) { TRAILRAW = null; }
+          .then(function (r) {
+            if (!r.ok) { TRAILWHY = 'feed answered ' + r.status; return null; }
+            return r.json();
+          })
+          .catch(function (e) { TRAILWHY = 'fetch blocked: ' + (e && e.message ? e.message : 'no reason'); return null; });
+      } catch (e) { TRAILRAW = null; TRAILWHY = 'fetch threw'; }
+    } else {
+      TRAILWHY = 'skope-trails.js not loaded on this page';
     }
     if (window.SkopeLive && window.SkopeLive.load) {
       try {
@@ -594,9 +600,13 @@
           var list = Object.keys(names);
           try {
             (TRAILRAW || Promise.resolve(null)).then(function (j) {
-              TRAILS = j ? window.SkopeTrails.read(j, list) : null;
+              if (!j) { TRAILS = null; TRAILSIN = true; return; }
+              TRAILS = window.SkopeTrails.read(j, list);
+              if (!TRAILS) TRAILWHY = 'feed arrived but could not be read';
+              else if (TRAILS.stale) TRAILWHY = 'feed is from another day (' + (j.Date || '?') + ')';
+              else if (!TRAILS.closedRuns.length) TRAILWHY = 'feed read, nothing closed';
               TRAILSIN = true;
-            }, function () { TRAILSIN = true; });
+            }, function () { TRAILWHY = 'read threw'; TRAILSIN = true; });
             setInterval(function () {
               window.SkopeTrails.load(list).then(function (t) { if (t) TRAILS = t; });
             }, 30 * 60 * 1000);
