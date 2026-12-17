@@ -1,4 +1,4 @@
-/* SKOPE map B75 */
+/* SKOPE map B76 */
 /*
   THE LIVE MAP. Faces the way you are going, zoomed in, with the dot and the
   line ahead of you, the way a maps app does.
@@ -225,7 +225,7 @@
   /* THE PLAN, DRAWN. The route source was being created and then never given
      anything, so this screen was satellite and a dot and nothing else. The
      day's runs are pulled out of the map file by name and laid down in order. */
-  var BUILD = 'B75';          /* kept in step with line 1 by the build check */
+  var BUILD = 'B76';          /* kept in step with line 1 by the build check */
   var CUTS = null;            /* the locked cut point for each transition */
   var RUNOUT = null;          /* the shared bottom line into a lift base */
   var LIFTEND = null;         /* which end of each lift is the base */
@@ -1954,6 +1954,52 @@
        are joins, not runs. His words: "It isn't reaching two lines." Every
        drawn piece of a route now gets the same treatment. Lift lines are
        left alone, because a terminal really does turn. */
+    /* B76: OFF A LIFT YOU SET OFF DOWN THE RUN, NOT BACKWARDS.
+       Getting off chair 12 onto Gopher Hill, the first 26 m were drawn
+       heading one way and the next 25 m came straight back over them, so the
+       line left the unload, stopped, and doubled back. He drew over it twice
+       asking for the top of that run tidied. A piece that short, pointing
+       the opposite way to the piece that follows it out of the same step,
+       is the drawing changing its mind, and it goes. */
+    (function () {
+      var byStep = {};
+      out.forEach(function (f) {
+        var p = f.properties;
+        if (!p || p.kind !== 'run' || p.step === undefined) return;
+        (byStep[p.step] = byStep[p.step] || []).push(f);
+      });
+      var drop = [];
+      function elbow(A, B) {
+        var a = A.geometry.coordinates, b = B.geometry.coordinates;
+        if (a.length < 2 || b.length < 2) return false;
+        var alen = 0, q;
+        for (q = 0; q < a.length - 1; q++) alen += Math.sqrt(d2(a[q], a[q + 1]));
+        if (alen > 70) return false;
+        if (Math.sqrt(d2(a[a.length - 1], b[0])) > 15) return false;
+        var mx = Math.cos(a[0][1] * Math.PI / 180);
+        var ux = (a[a.length - 1][0] - a[0][0]) * mx, uy = a[a.length - 1][1] - a[0][1];
+        var vx = (b[b.length - 1][0] - b[0][0]) * mx, vy = b[b.length - 1][1] - b[0][1];
+        var nu = Math.hypot(ux, uy), nv = Math.hypot(vx, vy);
+        if (!nu || !nv) return false;
+        /* anything past a right angle is the line changing its mind, not a turn */
+        return (ux * vx + uy * vy) / (nu * nv) < -0.08;
+      }
+      Object.keys(byStep).forEach(function (k) {
+        var fs2 = byStep[k];
+        if (fs2.length < 2) return;
+        var pair = elbow(fs2[0], fs2[1]) ? [fs2[0], fs2[1]]
+                 : elbow(fs2[1], fs2[0]) ? [fs2[1], fs2[0]] : null;
+        if (!pair) return;
+        /* keep the start where it was: the surviving piece picks up the
+           dropped piece's first point, so the run still leaves the unload */
+        var head = pair[0].geometry.coordinates[0];
+        var keep = pair[1].geometry.coordinates;
+        if (Math.sqrt(d2(head, keep[0])) > 4) keep.unshift(head);
+        drop.push(pair[0]);
+      });
+      if (drop.length) out = out.filter(function (f) { return drop.indexOf(f) < 0; });
+    })();
+
     out.forEach(function (f) {
       if (!f.properties || f.properties.kind !== 'run') return;
       var l = f.geometry && f.geometry.coordinates;
