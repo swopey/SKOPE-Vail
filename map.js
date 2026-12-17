@@ -1,4 +1,4 @@
-/* SKOPE map B85 */
+/* SKOPE map B89 */
 /*
   THE LIVE MAP. Faces the way you are going, zoomed in, with the dot and the
   line ahead of you, the way a maps app does.
@@ -225,7 +225,7 @@
   /* THE PLAN, DRAWN. The route source was being created and then never given
      anything, so this screen was satellite and a dot and nothing else. The
      day's runs are pulled out of the map file by name and laid down in order. */
-  var BUILD = 'B85';          /* kept in step with line 1 by the build check */
+  var BUILD = 'B89';          /* kept in step with line 1 by the build check */
   var CUTS = null;            /* the locked cut point for each transition */
   var RUNOUT = null;          /* the shared bottom line into a lift base */
   var LIFTEND = null;         /* which end of each lift is the base */
@@ -1644,7 +1644,14 @@
            Terrain Park cat track and coming back out of it, which is 223m
            across a 112m gap. He drew that himself. A piece carrying
            locked=1 is his line, so the length rule does not apply to it. */
-        if (!pr.locked && len > m * 1.4 + 30) return;
+        /* B86: A JOIN HAS TO BE ABOUT AS LONG AS THE GAP IT SPANS.
+           A locked piece used to skip the length check completely, so a 12 m
+           step from Blue Ox to Highline pulled in 375 m of line and drew a
+           loop out and back. He crossed that shape out in red on six of his
+           own laps. A piece he drew FOR THIS STEP, matched by name, still
+           wins outright. Any other locked piece gets a generous cap, not no
+           cap at all. */
+        if (!mine && len > (pr.locked ? m * 2.5 + 60 : m * 1.4 + 30)) return;
         /* and when one of his own lines reaches both ends, it wins. */
         var score = da + db - (pr.locked ? 1000 : 0) - (mine ? 100000 : 0);
         if (score < bbest) { bbest = score; bridge = cut; }
@@ -1700,7 +1707,10 @@
             var tot = 0, q2;
             for (q2 = 0; q2 < c1.length - 1; q2++) tot += Math.sqrt(d2(c1[q2], c1[q2 + 1]));
             for (q2 = 0; q2 < c2.length - 1; q2++) tot += Math.sqrt(d2(c2[q2], c2[q2 + 1]));
-            if (tot > m * 2.2 + 60) return;
+            /* B89: a two-line join was allowed 2.2 times the gap, which let
+               a 101 m step from Sourdough onto Tin Pants draw 435 m and swing
+               out and back. Tightened to 1.6. */
+            if (tot > m * 1.6 + 40) return;
             var sc = X.d + Y.d + tot * 0.05 - ((X.pr.locked || Y.pr.locked) ? 1000 : 0);
             if (sc < b2best) { b2best = sc; b2 = c1.concat(c2.slice(1)); }
           });
@@ -1790,6 +1800,9 @@
           var jE = Math.sqrt(d2(full[full.length - 1], sB.base));
           if (jS < 40 && jE > jS + 4) continue;
         }
+        (function (bl2) { var t2 = 0, z2;
+          for (z2 = 0; z2 < bl2.length - 1; z2++) t2 += Math.sqrt(d2(bl2[z2], bl2[z2 + 1]));
+          sA.__joinLen = (sA.__joinLen || 0) + t2; })(full);
         out.push({type: 'Feature',
           geometry: {type: 'LineString', coordinates: full},
           properties: {kind: 'run', col: stepColour(sA.lap, laps, sA.within),
@@ -1812,6 +1825,7 @@
         var rS = Math.sqrt(d2(pA, sB.base)), rE = Math.sqrt(d2(pB, sB.base));
         if (rS < 40 && rE > rS) continue;
       }
+      sA.__joinLen = (sA.__joinLen || 0) + Math.sqrt(d2(pA, pB));
       out.push({type: 'Feature',
         geometry: {type: 'LineString', coordinates: [pA, pB]},
         properties: {kind: 'run', col: stepColour(sA.lap, laps, sA.within),
@@ -1883,6 +1897,85 @@
         if (after < 12 || before < 25 || (after > before && after > 150)) return l;
         return l.slice(0, bi + 1);
       });
+
+    /* B87: A RUN DRAWN SHORTER THAN THE LINE LEAVING IT WAS ENTERED IN THE
+       WRONG PLACE. Cub's Way came out as a 69 m scrap with a 477 m join
+       hanging off it, which is the little stub he crossed out in red. The
+       sliver rule earlier in the draw cannot see this, because the join does
+       not exist yet when it runs. Here it does, so the test is simple: if
+       the join off a run is longer than the run itself and the run is a
+       fraction of its true length, it was entered at the wrong end. Enter it
+       at the far end instead. A short piece with no long join, like getting
+       off the chair at Gopher Hill, is left exactly as it is. */
+    steps.forEach(function (st, si) {
+      if (st.kind !== 'run' || !st.lines || !st.lines.length || !st.geo || !st.geo.length) return;
+      var drawn = 0, q, w;
+      st.lines.forEach(function (l) {
+        for (q = 0; l && q < l.length - 1; q++) drawn += Math.sqrt(d2(l[q], l[q + 1]));
+      });
+      var join = 0;
+      join = st.__joinLen || 0;
+      if (join < 60 || drawn >= join) return;
+      var whole = null, wl = 0;
+      st.geo.forEach(function (g2) {
+        var t = 0;
+        for (q = 0; q < g2.length - 1; q++) t += Math.sqrt(d2(g2[q], g2[q + 1]));
+        if (t > wl) { wl = t; whole = g2; }
+      });
+      if (!whole || wl < 200 || drawn > wl * 0.35) return;
+      /* keep the end it already reaches, and run back to the far end */
+      var tail = st.lines[st.lines.length - 1];
+      var keep = tail[tail.length - 1];
+      var onIt = nearOn(whole, keep);
+      var far = farEnd(whole, onIt);
+      var cut = sliceLine(whole, far, onIt);
+      if (cut && cut.length > 1) st.lines = [cut];
+    });
+
+    /* B88: ONE STEP, ONE WAY DOWN. He drew the same red V twice, on two
+       different laps: Gitalong Road leaves the junction and ALSO throws a
+       second arm off the very same point, swinging away west and ending
+       nowhere near the next step. Two pieces that CHAIN, end of one into the
+       start of the next, are one run drawn in parts and stay. Two pieces
+       that share the same END are a fork, and only the one that heads for
+       the next step is skied. */
+    steps.forEach(function (st, si) {
+      if (st.kind !== 'run' || !st.lines || st.lines.length < 2) return;
+      var nx = steps[si + 1];
+      var aim = nx && nx.lines && nx.lines.length ? nx.lines[0][0]
+              : (nx && nx.base ? nx.base : null);
+      if (!aim) return;
+      var keep = st.lines.slice(), dropped = true;
+      while (dropped && keep.length > 1) {
+        dropped = false;
+        for (var a = 0; a < keep.length && !dropped; a++) {
+          for (var b = a + 1; b < keep.length && !dropped; b++) {
+            var A = keep[a], B = keep[b];
+            if (!A || !B || A.length < 2 || B.length < 2) continue;
+            var ea = [A[0], A[A.length - 1]], eb = [B[0], B[B.length - 1]];
+            var sh = Infinity, si2 = 0, sj2 = 0, i2, j2;
+            for (i2 = 0; i2 < 2; i2++) for (j2 = 0; j2 < 2; j2++) {
+              var dd3 = Math.sqrt(d2(ea[i2], eb[j2]));
+              if (dd3 < sh) { sh = dd3; si2 = i2; sj2 = j2; }
+            }
+            if (sh > 30) continue;
+            /* do they chain on rather than fork? a chain meets head to tail */
+            if ((si2 === 1 && sj2 === 0) || (si2 === 0 && sj2 === 1)) {
+              var farApart = Math.sqrt(d2(ea[1 - si2], eb[1 - sj2]));
+              var la = 0, lb = 0, q2;
+              for (q2 = 0; q2 < A.length - 1; q2++) la += Math.sqrt(d2(A[q2], A[q2 + 1]));
+              for (q2 = 0; q2 < B.length - 1; q2++) lb += Math.sqrt(d2(B[q2], B[q2 + 1]));
+              if (farApart > la + lb - 40) continue;   /* a genuine chain */
+            }
+            /* a fork: keep whichever arm gets nearer the next step */
+            var da = Math.sqrt(d2(ea[1 - si2], aim)), db = Math.sqrt(d2(eb[1 - sj2], aim));
+            keep.splice(da <= db ? b : a, 1);
+            dropped = true;
+          }
+        }
+      }
+      if (keep.length) st.lines = keep;
+    });
 
     /* B84: A RUN'S LINE HAS TO LIE ON THAT RUN.
        Two laps drew Lower Lion's Way as a 157 m stub heading the wrong way
