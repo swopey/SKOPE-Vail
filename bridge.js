@@ -1,4 +1,4 @@
-/* SKOPE bridge A7 - waits for the lift and trail feeds - 2026-12-16 */
+/* SKOPE bridge A8 - says when runs were not checked - 2026-12-16 */
 /*
   THE BRIDGE. His built screen on the outside, the real planner underneath.
 
@@ -194,6 +194,15 @@
     if (TRAILS && !TRAILS.stale && TRAILS.closedRuns.length) {
       s += ' ' + TRAILS.closedRuns.length + ' runs are closed and are kept out of it';
       s += TRAILS.groomed.length ? ', and ' + TRAILS.groomed.length + ' were groomed overnight.' : '.';
+    } else {
+      /* SAY WHEN THE RUNS WERE NOT CHECKED.
+         A day built without a trail reading looked exactly like one built
+         with it, so a day carrying Simba, Born Free upper and Mill Creek
+         Road - all shut - read as though it had been checked. Silence was
+         the bug. */
+      s += ' NO LIVE TRAIL READING' +
+           (TRAILS && TRAILS.stale ? ' (the one on offer is from another day)' : '') +
+           ', so which runs are open has NOT been checked.';
     }
     if (LIVE.stale) s += ' That reading is old, so treat the lines as a guess.';
     return s;
