@@ -58,7 +58,22 @@
     "sunupbowlhighnoonridge": "highnoonridge",
     "touristtrap": "rivaridgetouristtrap",
     "shangrilaglade": "shangrila",
-    "poppyfields": "poppyfieldswest"
+    "poppyfields": "poppyfieldswest",
+    /* 2026-12-16. Every one of these was checked against the feed's own
+       list before it was written down. The feed spells Lion's Way as one
+       word and splits it the way his data does, so those two are exact.
+       The rest are a named piece of a run the feed carries whole: the
+       glade off O.S., the gully off Cheetah, the park on Avanti, the two
+       ends of Silk Road. If the parent is shut, the piece is shut. */
+    "upperlionsway": "lionswayupper",
+    "lowerlionsway": "lionswaylower",
+    "rudersrun": "ruders",
+    "osouthglade": "osouth",   /* the matcher turns "S." into "south", so O.S. is osouth */
+    "cadyscafecutover": "cadyscafe",
+    "cheetahgully": "cheetah",
+    "silkroadsiberiabowl": "silkroad",
+    "silkroadmongoliabowl": "silkroad",
+    "avantipark": "avanti"
   };
 
   function sameLocalDay(iso) {
