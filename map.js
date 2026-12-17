@@ -1,4 +1,4 @@
-/* SKOPE map B73 */
+/* SKOPE map B74 */
 /*
   THE LIVE MAP. Faces the way you are going, zoomed in, with the dot and the
   line ahead of you, the way a maps app does.
@@ -225,7 +225,7 @@
   /* THE PLAN, DRAWN. The route source was being created and then never given
      anything, so this screen was satellite and a dot and nothing else. The
      day's runs are pulled out of the map file by name and laid down in order. */
-  var BUILD = 'B73';          /* kept in step with line 1 by the build check */
+  var BUILD = 'B74';          /* kept in step with line 1 by the build check */
   var CUTS = null;            /* the locked cut point for each transition */
   var RUNOUT = null;          /* the shared bottom line into a lift base */
   var LIFTEND = null;         /* which end of each lift is the base */
@@ -497,7 +497,9 @@
      a lap carries one hue. Runs inside the lap step slightly in lightness so
      consecutive ones still read apart without breaking the pair. */
   function stepColour(lap, laps, within) {
-    var h = 272 - (laps > 1 ? (lap / (laps - 1)) : 0) * 272;  /* violet to red */
+    /* lap now counts from 1, so the ramp is shifted to match and the day
+       still runs violet to red from first ride to last */
+    var h = 272 - (laps > 1 ? ((lap - 1) / (laps - 1)) : 0) * 272;  /* violet to red */
     var l = 52 + ((within || 0) % 3) * 7;                     /* 52, 59, 66 */
     return 'hsl(' + Math.round(h) + ',82%,' + l + '%)';
   }
@@ -1426,15 +1428,22 @@
       (passes[id] = passes[id] || []).push(i);
     });
 
-    /* number the laps: a lap starts at each ride up */
-    var lap = -1, within = 0;
+    /* NUMBER THE LAPS FROM ONE, BECAUSE ZERO MEANS "ALL".
+       A lap starts at each ride up, and they were counted from zero, so the
+       very first ride of the day - Gondola One out of the village, and the
+       piece from the top of it across to the foot of chair 3 - came out as
+       lap 0. The chip bar spends 0 on the word ALL, so that first ride had
+       no chip of its own and tapping 1 showed the SECOND ride up. He said
+       it straight: "it doesn't even show how you get up to the mountain.
+       The first lap should be gondola 1." */
+    var lap = 0, within = 0;
     steps.forEach(function (st) {
       if (st.kind === 'lift') { lap++; within = 0; }
       else within++;
-      st.lap = lap < 0 ? 0 : lap;
+      st.lap = lap < 1 ? 1 : lap;
       st.within = st.kind === 'lift' ? 0 : within;
     });
-    var laps = Math.max(1, lap + 1);
+    var laps = Math.max(1, lap);
 
     var out = [];
 
