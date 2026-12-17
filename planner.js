@@ -152,6 +152,15 @@
         if (isShut || notOpen) shut = true;
       }
       if (shut) return;
+      /* B82 data: TWO RUNS THAT DO NOT JOIN. He marked the step from Gopher
+         Hill onto the Golden Peak Terrain Park with an X: "it's not a
+         connection." A leg that steps straight from one to the other is not
+         a route anyone can ski, so it is removed outright, the same way a
+         closure is. The pairs live in the data, not in here. */
+      var NL = (D.nolink || []);
+      for (var z = 0; z + 1 < L.r.length; z++)
+        for (var y = 0; y < NL.length; y++)
+          if (NL[y][0] === L.r[z] && NL[y][1] === L.r[z + 1]) return;
       (ski[L.f] = ski[L.f] || []).push({from: L.f, to: L.t, minutes: L.m, runs: L.r});
     });
     this.ski = ski;
@@ -256,6 +265,14 @@
       (this.ski[here] || []).forEach(function (L) {
         if (cur.nodes.indexOf(L.to) >= 0) return;
         if (!self.canSki(L.runs)) return;
+        /* and the same pair is refused across a leg boundary, which is where
+           Gopher Hill onto the Golden Peak Terrain Park was coming from */
+        var last = cur.runs[cur.runs.length - 1], first = L.runs && L.runs[0];
+        if (last && first) {
+          var NL2 = (D.nolink || []);
+          for (var w2 = 0; w2 < NL2.length; w2++)
+            if (NL2[w2][0] === last && NL2[w2][1] === first) return;
+        }
         pq.push({c: cur.c + L.minutes, nodes: cur.nodes.concat([L.to]),
                  runs: cur.runs.concat(L.runs)});
       });
