@@ -1,4 +1,4 @@
-/* SKOPE bridge A6 - lunch: asks once, never dead ends - 2026-12-16 */
+/* SKOPE bridge A7 - waits for the lift and trail feeds - 2026-12-16 */
 /*
   THE BRIDGE. His built screen on the outside, the real planner underneath.
 
@@ -17,6 +17,8 @@
 (function () {
   'use strict';
   var C, P, PR, READY = false, LAST = null, LIVE = null, DATA = null, TRAILS = null, PENDING = null, ASKED = false, LUNCHMISS = null;
+  var FEEDT0 = Date.now(), LIVEIN = false, TRAILSIN = false;
+  function FEEDSIN() { return LIVEIN && TRAILSIN; }
 
   var SYM = {e: '●', m: '■', b: '◆', x: '◆◆'};
   var CLS = {easiest: 'e', more: 'm', park: 'm', most: 'b', extreme: 'x',
@@ -369,6 +371,19 @@
   }
 
   function build(text) {
+    /* WAIT FOR THE MOUNTAIN TO ANSWER BEFORE PLANNING A DAY ON IT.
+       Both feeds were fired off and never waited on, and the trail feed goes
+       last, after the graph loads, and is a hundred kilobytes. Plan in the
+       first seconds and it has not landed, so the day was built as though
+       every run were open: one came back carrying Simba top, mid and bottom,
+       Born Free upper, Mill Creek Road, Post Road, Windisch Way and the
+       Golden Peak park, every one of them shut, and said nothing about it.
+       The dots keep turning while we wait. After six seconds it builds
+       anyway and says so, because a day with a caveat beats no day. */
+    if (!FEEDSIN() && Date.now() - FEEDT0 < 6000) {
+      setTimeout(function () { build(text); }, 150);
+      return;
+    }
     var req, plan, err = null;
     /* HIS CALL, 2026-12-16: "Ask me, because that depends on everything -
        where you are going to be, what time you are going to do it, it
@@ -477,6 +492,9 @@
         }
       }
       LAST = {req: req, parsed: parsed, plan: plan};
+      /* the last day built, so a check can look at what the screen actually
+         made rather than reading it back off the card */
+      try { window.SKOPE_BRIDGE_LAST = LAST; } catch (e) {}
     } catch (e) { err = e.message; }
 
     var w = document.getElementById('daywait');
@@ -535,12 +553,13 @@
     // If it fails, LIVE stays null and every plan is built the old way.
     if (window.SkopeLive && window.SkopeLive.load) {
       try {
-        window.SkopeLive.load().then(function (s) { LIVE = s; });
+        window.SkopeLive.load().then(function (s) { LIVE = s; LIVEIN = true; },
+                                     function () { LIVEIN = true; });
         setInterval(function () {
           window.SkopeLive.load().then(function (s) { if (s) LIVE = s; });
         }, 5 * 60 * 1000);
-      } catch (e) { LIVE = null; }
-    }
+      } catch (e) { LIVE = null; LIVEIN = true; }
+    } else { LIVEIN = true; }
     fetch('skope-plan-data.json').then(function (r) { return r.json(); })
       .then(function (d) {
         DATA = d; C.load(d); READY = true; wire();
@@ -551,14 +570,16 @@
           d.legs.forEach(function (L) { L.r.forEach(function (r) { names[r] = 1; }); });
           var list = Object.keys(names);
           try {
-            window.SkopeTrails.load(list).then(function (t) { TRAILS = t; });
+            window.SkopeTrails.load(list).then(function (t) { TRAILS = t; TRAILSIN = true; },
+                                               function () { TRAILSIN = true; });
             setInterval(function () {
               window.SkopeTrails.load(list).then(function (t) { if (t) TRAILS = t; });
             }, 30 * 60 * 1000);
-          } catch (e) { TRAILS = null; }
-        }
+          } catch (e) { TRAILS = null; TRAILSIN = true; }
+        } else { TRAILSIN = true; }
       })
       .catch(function () {
+        TRAILSIN = true;
         var f = document.getElementById('fld');
         if (f) f.textContent = 'Mountain data did not load';
       });
