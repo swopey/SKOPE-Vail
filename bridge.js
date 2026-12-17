@@ -1,4 +1,4 @@
-/* SKOPE bridge A8 - says when runs were not checked - 2026-12-16 */
+/* SKOPE bridge A9 - pulls the trail feed from the off - 2026-12-16 */
 /*
   THE BRIDGE. His built screen on the outside, the real planner underneath.
 
@@ -17,7 +17,7 @@
 (function () {
   'use strict';
   var C, P, PR, READY = false, LAST = null, LIVE = null, DATA = null, TRAILS = null, PENDING = null, ASKED = false, LUNCHMISS = null;
-  var FEEDT0 = Date.now(), LIVEIN = false, TRAILSIN = false;
+  var FEEDT0 = Date.now(), LIVEIN = false, TRAILSIN = false, TRAILRAW = null;
   function FEEDSIN() { return LIVEIN && TRAILSIN; }
 
   var SYM = {e: '●', m: '■', b: '◆', x: '◆◆'};
@@ -389,7 +389,7 @@
        Golden Peak park, every one of them shut, and said nothing about it.
        The dots keep turning while we wait. After six seconds it builds
        anyway and says so, because a day with a caveat beats no day. */
-    if (!FEEDSIN() && Date.now() - FEEDT0 < 6000) {
+    if (!FEEDSIN() && Date.now() - FEEDT0 < 15000) {
       setTimeout(function () { build(text); }, 150);
       return;
     }
@@ -560,6 +560,20 @@
     C = window.SKOPE_PLANNER_CORE; P = window.SKOPE_PLANNER; PR = window.SKOPE_PARSE;
     // LIVE LIFT STATUS. Fired off alongside the mountain data, never waited on.
     // If it fails, LIVE stays null and every plan is built the old way.
+    /* START THE TRAIL DOWNLOAD NOW, NOT AFTER THE GRAPH.
+       It was fired only once skope-plan-data.json had landed, and it is a
+       hundred kilobytes, so on a phone the two waits ran back to back and
+       the day was built before it arrived - the card said NO LIVE TRAIL
+       READING and put Simba and Born Free upper in anyway. The fetch needs
+       nothing from the graph; only reading it does. So pull it immediately,
+       alongside the lift feed, and read it when the graph is ready. */
+    if (window.SkopeTrails && window.SkopeTrails.FEED) {
+      try {
+        TRAILRAW = fetch(window.SkopeTrails.FEED + '?t=' + Math.floor(Date.now() / 300000))
+          .then(function (r) { return r.ok ? r.json() : null; })
+          .catch(function () { return null; });
+      } catch (e) { TRAILRAW = null; }
+    }
     if (window.SkopeLive && window.SkopeLive.load) {
       try {
         window.SkopeLive.load().then(function (s) { LIVE = s; LIVEIN = true; },
@@ -574,13 +588,15 @@
         DATA = d; C.load(d); READY = true; wire();
         /* WHICH RUNS ARE ACTUALLY OPEN. Needs the graph first, because it asks
            the feed about the runs this planner can actually route through. */
-        if (window.SkopeTrails && window.SkopeTrails.load) {
+        if (window.SkopeTrails && window.SkopeTrails.read) {
           var names = {};
           d.legs.forEach(function (L) { L.r.forEach(function (r) { names[r] = 1; }); });
           var list = Object.keys(names);
           try {
-            window.SkopeTrails.load(list).then(function (t) { TRAILS = t; TRAILSIN = true; },
-                                               function () { TRAILSIN = true; });
+            (TRAILRAW || Promise.resolve(null)).then(function (j) {
+              TRAILS = j ? window.SkopeTrails.read(j, list) : null;
+              TRAILSIN = true;
+            }, function () { TRAILSIN = true; });
             setInterval(function () {
               window.SkopeTrails.load(list).then(function (t) { if (t) TRAILS = t; });
             }, 30 * 60 * 1000);
