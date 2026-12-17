@@ -1,4 +1,4 @@
-/* SKOPE map B74 */
+/* SKOPE map B75 */
 /*
   THE LIVE MAP. Faces the way you are going, zoomed in, with the dot and the
   line ahead of you, the way a maps app does.
@@ -225,7 +225,7 @@
   /* THE PLAN, DRAWN. The route source was being created and then never given
      anything, so this screen was satellite and a dot and nothing else. The
      day's runs are pulled out of the map file by name and laid down in order. */
-  var BUILD = 'B74';          /* kept in step with line 1 by the build check */
+  var BUILD = 'B75';          /* kept in step with line 1 by the build check */
   var CUTS = null;            /* the locked cut point for each transition */
   var RUNOUT = null;          /* the shared bottom line into a lift base */
   var LIFTEND = null;         /* which end of each lift is the base */
@@ -636,6 +636,10 @@
       var nx = steps[i + 1];
       var entryPt = carry;
       var exitPt = null;
+      /* the cut that says where this run is JOINED, if he has set one */
+      var entryKey = (steps[i - 1]
+        ? (steps[i - 1].kind === 'lift' ? '@' + steps[i - 1].key : steps[i - 1].key)
+        : '') + '\u0001' + (st.kind === 'lift' ? '@' + st.key : st.key);
 
       /* A LOCKED CUT WINS. Once a transition's point is settled it is read
          from the file, so no later change to the rules below can move it. */
@@ -902,6 +906,32 @@
             if (near2 < pickB) { pickB = near2; pickP = p; }
           });
           if (pickP !== null) { eP = pickP; ePos = nearOn(st.geo[pickP], entryPt); }
+        }
+      }
+
+      /* B75: A RUN DRAWN AS A SLIVER OF ITSELF IS BEING JOINED IN THE WRONG
+         PLACE. Where a run carries an exit cut but no entry cut, the start
+         was simply wherever the last step left off, and that often sits a
+         few metres above the exit - so a 706 m Dealer's Choice drew 17 m, a
+         678 m Columbine drew 12 m, and the route detoured around a Gopher
+         Hill that drew 37 m of 304 m. His words, over and over: "the bottom
+         of the runs are not getting lit up."
+         When the slice would be a scrap of the piece it is cut from, you did
+         not join it there: you skied it. So come in at the far end. A real
+         mid-run join is untouched, because that still leaves a proper slice. */
+      if (eP !== null && xP !== null && eP === xP && !(CUTS && CUTS[entryKey])) {
+        var whole = st.geo[eP], wholeLen = 0, q;
+        for (q = 0; q < whole.length - 1; q++) wholeLen += Math.sqrt(d2(whole[q], whole[q + 1]));
+        var trial = sliceLine(whole, ePos, xPos), trialLen = 0;
+        if (trial) for (q = 0; q < trial.length - 1; q++) trialLen += Math.sqrt(d2(trial[q], trial[q + 1]));
+        /* TUNED NARROW, on his word. Gopher Hill drew 26 m of its 304 and he
+           said that step was already right, so a short link really can be a
+           short link. What is never right is a few metres of a run that is
+           hundreds long: Dealer's Choice 4 m of 706, Columbine 12 m of 678,
+           Ruder's Run 15 m of 1300. Under a thirteenth of the line, and under
+           60 m, is the line of sight between the two. */
+        if (wholeLen > 200 && trialLen < wholeLen * 0.075 && trialLen < 60) {
+          ePos = farEnd(whole, xPos);
         }
       }
 
