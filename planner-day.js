@@ -1,4 +1,4 @@
-/* SKOPE planner-day D8 - downloads only when he asks (except #6 to its mid station) - 2026-12-18 */
+/* SKOPE planner-day D9 - a ride down is only ever the last move home (except #6 to its mid station) - 2026-12-18 */
 /*
   SKOPE PLANNER — the day builder, in the browser. Part two.
 
@@ -39,18 +39,22 @@
     return !!(dl.any || (dl.end && M._purpose === 'home') || (dl.lunch && M._purpose === 'lunch'));
   }
   function dlOK(M, pid) {
+    /* HIS RULE, 2026-12-18 (second pass): "the download needs to be the
+       last step in the day only, for everything besides Riva Bahn to the
+       mid station." #6 from the top to its mid station is a way to the
+       skiing and is fine at any hour. Every other ride down is only ever
+       the last move home, and only when the day says so (download at the
+       end, a beginner who chose to ride down) or there is no way to ski
+       home at all. A lunch download happens only if he asked for one. */
     if (pid === 'p6dm') return true;
-    /* no way to ski there at this level -- early season with no snow at the
-       bottom, or a beginner above a cat track they cannot ski -- the ride
-       down is the only way, asked for or not */
+    var dl = M._dl;
+    if (M._purpose === 'lunch') return !!(dl && dl.lunch);
+    if (M._purpose !== 'home') return false;
     if (M._forced) return true;
-    /* a true beginner keeps his September pattern (download rather than
-       scrape a long flat cat track) until he says otherwise: without it no
-       beginner day can be built at all */
-    if (M._dl && M._dl.none) return false;
-    if (M._dl && M._dl.ok) return true;
+    if (dl && dl.none) return false;
+    if (dl && (dl.ok || dl.end || dl.any)) return true;
     if (M.band <= 1) return true;
-    return dlWanted(M);
+    return false;
   }
 
   function downloadInstead(M, from, to, t, h) {
@@ -179,6 +183,7 @@
            unless there is no way to ski there at all (early season, when the
            bottom of the mountain has no snow and the gondola is the way off) */
         if (((D().pods || {})[pid] || {}).down && !dlOK(M, pid)) return;
+        if (M._noLift && pid === M._noLift) return;
         var bt = t + cur.c;
         if (bt < M.opens(pid) || bt > M.closes(pid)) return;
         var r = M.ride(pid, bt), top = M.topOf(pid);
@@ -567,7 +572,11 @@
       // THE LUNCH PAUSE GOES INSIDE THE CLOCK DURING THE SEARCH. Tracking only
       // when #14 gets ridden reported 2:48pm on a day that finished 3:34pm and
       // would have failed the Blue Sky closes once 40 minutes went in.
-      if (lv && !state.lunchDone && D().ops.venues[lv[0]].ride.indexOf(pid) >= 0) {
+      /* still well before the window after the stretch: this chair is not
+         lunch, keep skiing and eat on a later ride up (see eatAt) */
+      var Wl = D().ops.lunch_window, lvv = lv && D().ops.venues[lv[0]];
+      var tooSoon = lv && lvv && clock < lv[1] - (lvv.reservation ? Wl.reservation_early : Wl.walkin_early) - 30;
+      if (lv && !state.lunchDone && !tooSoon && lvv.ride.indexOf(pid) >= 0) {
         state.lunchAt = clock;
         state.lunchDone = true;
         rows.push({kind: 'lunch', venue: lv[0], at: clock});
@@ -626,6 +635,13 @@
       M._purpose = null;
       if (!tr) return null;
     }
+    /* TOO EARLY IS NOT LUNCH. A beginner at Eagle's Nest by 9:40 with
+       nothing to lap up there sat down to "lunch" at 10:02 when he asked for
+       noon. Arriving more than half an hour before the window opens is
+       turned down here, so the sweep has to put other skiing first. */
+    var arrive = c + tr.moves.reduce(function (a, m) { return a + m.minutes; }, 0);
+    var Wn = D().ops.lunch_window, earlyOk = D().ops.venues[venue].reservation ? Wn.reservation_early : Wn.walkin_early;
+    if (arrive < want - earlyOk - 30) return null;
     tr.moves.forEach(function (mv) {
       if (mv.kind === 'lift') { rows.push({kind: 'lift', pid: mv.pid, at: c, rise: mv.rise, access: true}); rise += mv.rise; }
       else rows.push({kind: 'ski', runs: mv.runs, at: c});
@@ -798,7 +814,12 @@
           (M.board[bn] || []).forEach(function (pid) {
             var pod = (D().pods || {})[pid] || {};
             if (!pod.down || pid === 'p6dm' || M.topOf(pid) !== finish) return;
+            /* never ride a gondola up just to ride it straight back down:
+               look for the way there with that lift left out */
+            var upLift = pod.of || pid.replace(/d$/, '');
+            M._noLift = upLift;
             var t1 = (bn === node) ? {minutes: 0, moves: []} : travel(M, node, bn, c);
+            M._noLift = null;
             if (!t1) return;
             var bt = c + t1.minutes;
             if (bt < M.opens(pid) || bt > M.closes(pid)) return;
@@ -827,9 +848,19 @@
          the afternoon to the latest chair he could still take toward the
          ride down, cut the day there, and let the stretch below fill the
          time that is left. Never back into lunch. */
-      if (M._dl && (M._dl.end || M._dl.any)) {
-        var hk = homeTrip(node, c);
-        if (!hk || !hk.bn) {
+      /* A DAY THAT RUNS LONG IS TRIMMED, NOT THROWN AWAY. Without the mid-day
+         rides down a beginner covers less ground, every sweep came home after
+         four and the whole day came back empty. Step back to the latest chair
+         that still gets him home by the finish, and end the day there. The
+         same step-back serves "download at the end" (see below). */
+      var trimmed = false;
+      var wantDl = !!(M._dl && (M._dl.end || M._dl.any));
+      var fb = req.finishBy ? mins(req.finishBy) : null;
+      var hk0 = homeTrip(node, c);
+      var late = fb !== null && (!hk0 || c + hk0.minutes > fb);
+      if (late || (wantDl && (!hk0 || !hk0.bn))) {
+        var hk = null;
+        if (true) {
           for (var bi = rws.length - 1; bi > 0; bi--) {
             var rr = rws[bi];
             if (rr.kind !== 'lift' || !rr.pid) continue;
@@ -838,9 +869,10 @@
             var hit = null;
             for (var bj = 0; bj < bns.length && !hit; bj++) {
               var hh = homeTrip(bns[bj], rr.at);
-              if (hh && hh.bn) hit = bns[bj];
+              if (hh && (!wantDl || hh.bn) && (fb === null || rr.at + hh.minutes <= fb)) hit = bns[bj];
             }
             if (hit) {
+              trimmed = late;
               rws = rws.slice(0, bi); c = rr.at; node = hit;
               rise = rws.reduce(function (a, x) { return a + ((x.kind === 'lift' && x.rise) ? x.rise : 0); }, 0);
               break;
@@ -897,7 +929,7 @@
         c += mv.minutes;
       });
       if (req.finishBy && c > mins(req.finishBy)) return;
-      out.push({score: S.sc, finish: c, rows: tidy(rws), rise: rise, lunchAt: S.lunchAt, M: M});
+      out.push({score: S.sc, finish: c, rows: tidy(rws), rise: rise, lunchAt: S.lunchAt, M: M, trimmed: trimmed});
     });
     // A PIN IS A CONSTRAINT, SO IT DECIDES THE PICK. Scoring alone let a plan
     // whose lunch landed ten minutes early beat one that hit the window.
@@ -940,7 +972,8 @@
       return n;
     }
     out.sort(function (a, b) {
-      return (misses(a) - misses(b)) ||
+      /* a day that had to be cut short only wins when nothing else fits */
+      return (misses(a) - misses(b)) || ((a.trimmed ? 1 : 0) - (b.trimmed ? 1 : 0)) ||
              (lapsNamed(b) - lapsNamed(a)) ||
              (Math.round(onStyle(b) * 20) - Math.round(onStyle(a) * 20)) ||
              (a.score - b.score) || (a.finish - b.finish);
@@ -1034,7 +1067,10 @@
       if (t < 11 * 60 || t > 14 * 60 + 30) continue;
       var alt = {};
       for (var k in req) alt[k] = req[k];
-      alt.lunch = [req.lunch[0], hhmm(t)];
+      /* written as 11:50, not 11:50am: hhmm() is the screen's format, and
+         mins() cannot read the am/pm back, so every retry ran with no lunch
+         time at all and lunch landed wherever (10:02 on a noon booking) */
+      alt.lunch = [req.lunch[0], ('0' + Math.floor(t / 60)).slice(-2) + ':' + ('0' + (t % 60)).slice(-2)];
       var p = buildOnce(alt);
       if (p) { p.lunchMoved = tries[i]; return p; }
     }

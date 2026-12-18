@@ -1,4 +1,4 @@
-/* SKOPE bridge A15 - asks a beginner first, works out the ski-it numbers after - 2026-12-18 */
+/* SKOPE bridge A16 - asks a beginner about the end of the day before building - 2026-12-18 */
 /*
   THE BRIDGE. His built screen on the outside, the real planner underneath.
 
@@ -18,7 +18,7 @@
   'use strict';
   var C, P, PR, READY = false, LAST = null, LIVE = null, DATA = null, TRAILS = null, PENDING = null, ASKED = false, LUNCHMISS = null, PENDDL = null, DLASKED = false;
   var FEEDT0 = Date.now(), LIVEIN = false, TRAILSIN = false, TRAILRAW = null, TRAILWHY = null;
-  var BUILDTAG = 'A15';
+  var BUILDTAG = 'A16';
   function FEEDSIN() { return LIVEIN && TRAILSIN; }
 
   var SYM = {e: '●', m: '■', b: '◆', x: '◆◆'};
@@ -424,9 +424,11 @@
     /* the answer to "ride down or ski it?" */
     if (PENDDL) {
       var skiIt = /\bski\b/i.test(text) && !/\b(down ?load|ride)\b/i.test(text);
-      text = PENDDL + (skiIt ? ', ski it all the way down' : ', ride down where it helps');
+      text = PENDDL + (skiIt ? ', ski it all the way down' : ', download at the end');
       PENDDL = null;
       DLASKED = true;
+    } else if (!PENDING) {
+      DLASKED = false;   /* a brand new day gets asked again */
     }
     if (PENDING) {
       var reply = text;
@@ -438,6 +440,28 @@
     try {
       var parsed0 = PR.parse(text, {season: 'early'});
       if (!ASKED && PR.missing(parsed0).indexOf('LUNCH') >= 0) { askLunch(text); return; }
+      /* A BEGINNER IS ASKED ABOUT THE END OF THE DAY FIRST. His rules,
+         2026-12-18: a ride down is only ever the last move of the day (Riva
+         Bahn to its mid station aside), and a beginner has to be asked and
+         told the trade-off. Asking before anything is built keeps it
+         instant, and the day is then built once, the way he answered. */
+      if (!DLASKED && (parsed0.band || 4) <= 1 && !parsed0.download) {
+        var fin0 = String(parsed0.finish || parsed0.start || 'Vail Village');
+        var gon = /lionshead/i.test(fin0) ? 'Eagle Bahn' : /golden/i.test(fin0) ? 'Riva Bahn' :
+                  /cascade/i.test(fin0) ? 'Cascade Village #20' : 'Gondola One';
+        PENDDL = text;
+        var w6 = document.getElementById('daywait');
+        if (w6) w6.remove();
+        var ans6 = document.getElementById('dayans');
+        if (ans6) {
+          ans6.textContent = 'One thing first. At the end of the day, the way back to ' + fin0 +
+            ' on skis is long, flat cat tracks that are often crowded and icy by then. ' +
+            'Riding ' + gon + ' down instead is quicker and easier on tired legs, but it means finishing the last run up top a bit earlier. ' +
+            'Do you want to ride down at the end, or ski it out?';
+          reveal('dayans');
+        }
+        return;
+      }
     } catch (e) { /* if the ask itself breaks, fall through and plan anyway */ }
     try {
       var parsed = PR.parse(text, {season: 'early'});
@@ -535,54 +559,6 @@
             LUNCHMISS = 'I could not work ' + req0Venue(parsed) + ' into this day at all, ' +
               'so it has no lunch stop. Name another place and I will try again.';
           }
-        }
-      }
-      /* A BEGINNER IS ASKED BEFORE A RIDE DOWN IS PLANNED. His rule,
-         2026-12-18: nobody downloads for the sake of it, and a beginner has
-         to be asked and told the trade-off. So when a beginner's day would
-         ride a lift down that he never mentioned, build the same day skied
-         all the way too, and put both to him before showing either. #6 to
-         its mid station is not asked about: it gets you somewhere. */
-      if (plan && req.band <= 1 && !req.download && !DLASKED && DATA && DATA.pods) {
-        var dlRows = plan.rows.filter(function (r) {
-          return r.kind === 'lift' && r.pid !== 'p6dm' && (DATA.pods[r.pid] || {}).down;
-        });
-        if (dlRows.length) {
-          /* ASK FIRST, WORK OUT THE OTHER DAY AFTER. Building the skied-out
-             day before showing anything doubled the wait, and on a phone the
-             screen just went blank. So the question goes up straight away
-             with the ride-down numbers, and the ski-it numbers are added a
-             moment later. */
-          var names = [];
-          dlRows.forEach(function (r) {
-            var nm = (DATA.pods[r.pid] || {}).name || r.pid;
-            if (names.indexOf(nm) < 0) names.push(nm);
-          });
-          var hm = function (m) { return C.hhmm ? C.hhmm(m) : String(m); };
-          var head = 'One thing first. At your level, getting down from parts of this day means long, flat cat tracks that are often crowded and icy. ' +
-            'Riding ' + names.join(' and ') + ' down instead is quicker and easier on your legs. ' +
-            'Riding down: you finish at ' + hm(plan.finish) + ' with ' + Math.round(plan.rise).toLocaleString() + ' ft. ';
-          var tail = 'Do you want to ride down, or ski it?';
-          PENDDL = text;
-          var w5 = document.getElementById('daywait');
-          if (w5) w5.remove();
-          var ans5 = document.getElementById('dayans');
-          if (ans5) {
-            ans5.textContent = head + 'Working out the ski-it version… ' + tail;
-            reveal('dayans');
-          }
-          var noDl = {}; for (var k4 in req) noDl[k4] = req[k4];
-          noDl.download = {none: true};
-          setTimeout(function () {
-            var skiPlan = null;
-            try { skiPlan = P.build(noDl); } catch (e4) { skiPlan = null; }
-            if (!PENDDL || !ans5) return;
-            ans5.textContent = head + (skiPlan
-              ? 'Skiing it all the way: you finish at ' + hm(skiPlan.finish) + ' with ' +
-                Math.round(skiPlan.rise).toLocaleString() + ' ft, with more time on the flats. '
-              : 'Skiing every way out instead, I could not fit this day in at a beginner pace, so it would need the ride down or a shorter plan. ') + tail;
-          }, 60);
-          return;
         }
       }
       LAST = {req: req, parsed: parsed, plan: plan};

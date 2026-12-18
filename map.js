@@ -1,4 +1,4 @@
-/* SKOPE map B107 */
+/* SKOPE map B108 */
 /*
   THE LIVE MAP. Faces the way you are going, zoomed in, with the dot and the
   line ahead of you, the way a maps app does.
@@ -225,7 +225,7 @@
   /* THE PLAN, DRAWN. The route source was being created and then never given
      anything, so this screen was satellite and a dot and nothing else. The
      day's runs are pulled out of the map file by name and laid down in order. */
-  var BUILD = 'B107';          /* kept in step with line 1 by the build check */
+  var BUILD = "B108";          /* kept in step with line 1 by the build check */
   var CUTS = null;            /* the locked cut point for each transition */
   var RUNOUT = null;          /* the shared bottom line into a lift base */
   var LIFTEND = null;         /* which end of each lift is the base */
@@ -680,6 +680,9 @@
       if (sB && to.indexOf(sB.key) >= 0) return true;
       if (sA.kind === 'lift' && NUMOF[sA.key] && from === 'Top of ' + NUMOF[sA.key]) return true;
       if (sB && sB.kind === 'lift' && NUMOF[sB.key] && from === 'Bottom of ' + NUMOF[sB.key]) return true;
+      /* B116 removed: his line from Trans Montane to the Riva Bahn top is a
+         plain connector both ways (Trans Montane onto the download, and off
+         #6 onto Northface Catwalk (top)), so it is named as one now. */
       return false;
     }
 
@@ -1749,7 +1752,16 @@
       var nx = steps[i + 1];
       if (st.kind !== 'lift' || !nx || nx.kind !== 'lift') return;
       var t1 = tipBy[st.key], t2 = tipBy[nx.key];
-      if (t1 && t1.Top.length) {
+      /* B118: ONLY IF THE NEXT CHAIR IS RIGHT THERE. Off the top of #6
+         straight onto a chair that boards somewhere else, the whole Top of #6
+         piece was drawn anyway and hung off onto Flap Jack as a tail. With
+         nothing joining it to the next chair it shows nothing, so it is only
+         drawn when the next chair loads within 200 m of where this one
+         unloads. */
+      var aL = st.lines && st.lines[0], bL = nx.lines && nx.lines[0];
+      var nearNext = !(aL && aL.length && bL && bL.length) ||
+        Math.sqrt(d2(aL[aL.length - 1], bL[0])) <= 200;
+      if (t1 && t1.Top.length && nearNext) {
         t1.Top.forEach(function (t) { tipExtra.push({line: t.line.slice(), st: st}); });
         bridged[i] = 1;
       }
@@ -2153,7 +2165,10 @@
           });
           if (near2 <= 15) onCable++;
         }
-        if (cut.length > 3 && onCable / cut.length >= 0.88) return;
+        /* B117: unless it is a piece he drew for THIS step. His Avanti
+           onto Overeasy line runs down beside the cable because that is
+           where you ski off the top, and the cable rule threw it out. */
+        if (!mine && cut.length > 3 && onCable / cut.length >= 0.88) return;
         var score = da + db - (pr.locked ? 1000 : 0) - (mine ? 100000 : 0);
         if (score < bbest) { bbest = score; bridge = cut; bEnds = {da: da, db: db, mine: mine}; }
       });
