@@ -1,4 +1,4 @@
-/* SKOPE map B104 */
+/* SKOPE map B105 */
 /*
   THE LIVE MAP. Faces the way you are going, zoomed in, with the dot and the
   line ahead of you, the way a maps app does.
@@ -225,7 +225,7 @@
   /* THE PLAN, DRAWN. The route source was being created and then never given
      anything, so this screen was satellite and a dot and nothing else. The
      day's runs are pulled out of the map file by name and laid down in order. */
-  var BUILD = 'B104';          /* kept in step with line 1 by the build check */
+  var BUILD = 'B105';          /* kept in step with line 1 by the build check */
   var CUTS = null;            /* the locked cut point for each transition */
   var RUNOUT = null;          /* the shared bottom line into a lift base */
   var LIFTEND = null;         /* which end of each lift is the base */
@@ -342,9 +342,11 @@
       var v = document.createElement('div');
       v.id = 'skbuild';
       v.textContent = (BUILD || '?');
-      v.style.cssText = 'position:absolute;left:10px;bottom:10px;z-index:5;' +
-        'font:700 9px/1 Montserrat,system-ui,sans-serif;letter-spacing:.14em;' +
-        'color:#20242E;opacity:.45;pointer-events:none';
+      /* It sat bottom left, under the Mapbox logo and the RE-CENTRE row,
+         where he could not read it. It now sits under the SATELLITE button. */
+      v.style.cssText = 'position:absolute;right:16px;top:50px;z-index:6;' +
+        'font:700 11px/1 Montserrat,system-ui,sans-serif;letter-spacing:.14em;' +
+        'color:#fff;background:rgba(32,36,46,.78);padding:5px 9px;border-radius:9px;pointer-events:none';
       host.appendChild(v);
     }
   }

@@ -1,3 +1,4 @@
+/* SKOPE parse R2 - "Lionshead to Vail Village" is a start and a finish - 2026-12-18 */
 /*
   WHAT HE TYPED, TURNED INTO A REQUEST.
 
@@ -16,8 +17,9 @@
 
   var BASES = [
     [/\bvail village\b|\bthe village\b/i, 'Vail Village'],
-    [/\blionshead\b/i, 'Lionshead'],
-    [/\bgolden peak\b/i, 'Golden Peak'],
+    /* written the way people write it: "Lions Head", "LionsHead", "Golden Peak" */
+    [/\blion'?s[- ]?head\b/i, 'Lionshead'],
+    [/\bgolden\s*peak\b/i, 'Golden Peak'],
     [/\bcascade\b/i, 'Cascade Village']
   ];
 
@@ -120,10 +122,24 @@
     // start and finish bases
     var found = [];
     BASES.forEach(function (b) {
-      var m = t.match(new RegExp(b[0].source, 'gi'));
-      if (m) found.push({name: b[1], at: t.search(new RegExp(b[0].source, 'i'))});
+      var re = new RegExp(b[0].source, 'gi'), mm;
+      while ((mm = re.exec(t))) found.push({name: b[1], at: mm.index, end: mm.index + mm[0].length});
     });
     found.sort(function (a, b) { return a.at - b.at; });
+    /* "LIONSHEAD TO VAIL VILLAGE" IS A START AND A FINISH.
+       Only "end at", "finish at", "done at" and "back at" were read as the
+       finish, so a plain "Lionshead to Vail Village" planned the day back to
+       Lionshead and the card said so. Two bases joined by "to" (or "into",
+       "over to", a dash or an arrow) are where you start and where you end. */
+    for (var fi = 0; fi + 1 < found.length; fi++) {
+      var mid = t.slice(found[fi].end, found[fi + 1].at);
+      if (/^\s*(?:base\s+)?(?:to|into|over to|across to|and (?:end|finish)(?:ing)? (?:at|in)|-+>?|\u2192|\u2013|\u2014)\s*(?:the\s+)?$/.test(mid) &&
+          found[fi].name !== found[fi + 1].name) {
+        req.start = req.start || found[fi].name;
+        req.finish = found[fi + 1].name;
+        break;
+      }
+    }
     var fromM = t.match(/\b(from|start(ing)? (at|from|in)?|first chair (at|from|in)?)\s+([a-z' ]{3,20})/);
     if (fromM) {
       BASES.forEach(function (b) { if (b[0].test(fromM[4])) req.start = b[1]; });
