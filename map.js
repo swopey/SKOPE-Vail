@@ -1,4 +1,4 @@
-/* SKOPE map B92 */
+/* SKOPE map B93 */
 /*
   THE LIVE MAP. Faces the way you are going, zoomed in, with the dot and the
   line ahead of you, the way a maps app does.
@@ -225,7 +225,7 @@
   /* THE PLAN, DRAWN. The route source was being created and then never given
      anything, so this screen was satellite and a dot and nothing else. The
      day's runs are pulled out of the map file by name and laid down in order. */
-  var BUILD = 'B92';          /* kept in step with line 1 by the build check */
+  var BUILD = 'B93';          /* kept in step with line 1 by the build check */
   var CUTS = null;            /* the locked cut point for each transition */
   var RUNOUT = null;          /* the shared bottom line into a lift base */
   var LIFTEND = null;         /* which end of each lift is the base */
@@ -524,6 +524,13 @@
          just never becomes part of a route. */
       else if (p.n && !p.nr) {
         (runsBy[p.n] = runsBy[p.n] || []).push(g.coordinates);
+        /* B93: A RUN WITH TWO NAMES IS STILL ONE LINE. The planner routes
+           through "The Divide Ridge" and the map had no line under that name,
+           so eight legs a day were bridged across instead of drawn -- even
+           though the alias table has said for months that it IS The Divide.
+           The second name is carried on the line itself, so the data stays in
+           one place rather than being mirrored into the drawing code. */
+        if (p.alt) (runsBy[p.alt] = runsBy[p.alt] || []).push(g.coordinates);
         if (p.locked) { LOCKEDBY[p.n] = LOCKEDBY[p.n] || {}; LOCKEDBY[p.n][runsBy[p.n].length - 1] = 1; }
         /* B57: the height of each end, baked in from the terrain data, so
            the drawing can tell which way a piece runs. */

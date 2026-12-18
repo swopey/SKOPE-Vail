@@ -1,3 +1,4 @@
+/* SKOPE planner P15 — styles are vocabulary, not a menu */
 /*
   SKOPE PLANNER — the day builder, in the browser.
 
@@ -111,6 +112,108 @@
     opt = opt || {};
     this.band = opt.band || 4;
     this.powder = !!opt.powder;
+    /* A DAY HAS A CHARACTER, not just a skill band. His list: a groomer day,
+       a powder day, a mogul day, a tree day, an off-the-beaten-path day, a
+       black day. The style never removes a lap -- it RANKS them, so a day is
+       still always buildable -- and the definitions live in the data so they
+       can be read and corrected without touching code. */
+    this.style = opt.style || null;
+    /* "I want to lap High Noon, Sun Up, Sun Down." Naming lifts is not the
+       same as naming a style: it lifts the day cap on those chairs and sends
+       the day back to them, which is exactly what lapping means. */
+    this.lapLifts = {};
+    (opt.lapLifts || []).forEach(function (p) { this.lapLifts[p] = 1; }, this);
+    this.hasLapLifts = (opt.lapLifts || []).length > 0;
+    this.liveGroomed = {};
+    (opt.groomedRuns || []).forEach(function (r) { this.liveGroomed[r] = 1; }, this);
+
+    /* A STYLE IS A DESCRIPTION OF A DAY, NOT AN ITEM ON A MENU.
+       The seven named ones in the data are shortcuts, not the mechanism. A
+       style can be: a name, a LIST of names, or a spec written out in full --
+       any mix of tags, difficulties, areas, live grooming and run names. That
+       is what makes the set of possible days open-ended instead of seven.
+
+         'mogul'                                  a word it knows
+         ['black','mogul']                        steep bumps: both must hold
+         {tag:['quiet'], diff:['most']}           quiet blacks, written out
+         ['tree', {notTag:['busy']}]              his trees, minus the crowds
+       Where on the mountain stays where it already was, on req.areas.
+
+       Within one spec the fields are OR'd, because "off the beaten path" means
+       quiet OR worth seeking out. Across several specs they are AND'd, because
+       "black mogul day" means both. Nothing is ever removed from the mountain:
+       a style only RANKS, so a day is still always buildable. */
+    var self9 = this;
+    this.styleUnknown = [];
+    /* WORDS, NOT A MENU. There is no list of approved styles to pick from.
+       A word is understood if it means something the mountain already knows:
+       a phrasing in the vocabulary, a tag on a run, a difficulty, or the name
+       of a run. That is why trees stopped being a list locked inside a preset
+       and became a tag like bumps and quiet -- so it can be combined with
+       anything else. A word that means nothing is reported rather than
+       silently ignored. */
+    function specOf(x) {
+      if (!x) return null;
+      if (typeof x !== 'string') return x;
+      var w = x.toLowerCase().trim(), nm, k;
+      if (D.words && D.words[w]) return D.words[w];
+      for (nm in (D.tags || {})) {
+        for (k in D.tags[nm]) if (k.toLowerCase() === w) return {tag: [k], label: k};
+      }
+      for (nm in (D.runs || {})) {
+        if (String(D.runs[nm]).toLowerCase() === w) return {diff: [String(D.runs[nm])], label: w};
+      }
+      for (nm in (D.runs || {})) if (nm.toLowerCase() === w) return {runs: [nm], label: nm};
+      self9.styleUnknown.push(x);
+      return null;
+    }
+    function setFor(sd) {
+      var set = {}, nm, any = false;
+      if (sd.live === 'groomed') { for (nm in self9.liveGroomed) set[nm] = 1; any = true; }
+      if ((sd.runs || []).length) { any = true; (sd.runs || []).forEach(function (r) { set[r] = 1; }); }
+      if ((sd.tag || []).length || (sd.diff || []).length) {
+        any = true;
+        for (nm in (D.runs || {})) {
+          var tg = (D.tags || {})[nm] || {}, hit = false;
+          (sd.tag || []).forEach(function (t) { if (tg[t]) hit = true; });
+          (sd.diff || []).forEach(function (t) { if (D.runs[nm] === t) hit = true; });
+          if (hit) set[nm] = 1;
+        }
+      }
+      if (!any) { for (nm in (D.runs || {})) set[nm] = 1; }
+      (sd.notTag || []).forEach(function (t) {
+        for (var n2 in set) { var g2 = (D.tags || {})[n2] || {}; if (g2[t]) delete set[n2]; }
+      });
+      (sd.notRuns || []).forEach(function (r) { delete set[r]; });
+      return set;
+    }
+    var specs = [];
+    (Array.isArray(this.style) ? this.style : [this.style]).forEach(function (x) {
+      var sp = specOf(x); if (sp) specs.push(sp);
+    });
+    this.styleDef = specs.length ? specs[0] : null;
+    this.styleSpecs = specs;
+    this.styleSet = null;
+    if (specs.length) {
+      var acc = setFor(specs[0]), k;
+      for (k = 1; k < specs.length; k++) {
+        var nxt = setFor(specs[k]), merged = {};
+        for (var nm3 in acc) if (nxt[nm3]) merged[nm3] = 1;
+        acc = merged;
+      }
+      this.styleSet = acc;
+    }
+    /* "I want to ski Ruder's Run today." Naming runs was only possible deep
+       inside the route picker, never from the day request, so there was no way
+       to ask for one. A named run joins the style set: same effect, which is
+       what a pin should do -- the niche penalty comes off it and the descents
+       that contain it get the discount. */
+    if ((opt.wantRuns || []).length) {
+      this.styleSet = this.styleSet || {};
+      var ss = this.styleSet;
+      (opt.wantRuns || []).forEach(function (r) { ss[r] = 1; });
+      this.wantRuns = opt.wantRuns.slice();
+    }
     this.season = opt.season || 'late';
     this.openMtn = mins(D.ops.open[this.season].mountain);
     this.openBS = mins(D.ops.open[this.season].blue_sky);
@@ -158,6 +261,8 @@
          a route anyone can ski, so it is removed outright, the same way a
          closure is. The pairs live in the data, not in here. */
       var NL = (D.nolink || []);
+      try { global.SKOPE_NOLINK = NL; } catch (e) {}
+      try { if (typeof window !== 'undefined') window.SKOPE_NOLINK = NL; } catch (e) {}
       for (var z = 0; z + 1 < L.r.length; z++)
         for (var y = 0; y < NL.length; y++)
           if (NL[y][0] === L.r[z] && NL[y][1] === L.r[z + 1]) return;
@@ -167,7 +272,11 @@
     this.board = {};
     for (var n in D.board) {
       var keep = D.board[n].filter(function (p) {
-        return !self.closedLifts[p] && (D.pods[p]);
+        if (!D.pods[p]) return false;
+        // A download rides the SAME cable. If the lift is shut, so is the
+        // ride down -- his six downloads are directions, not extra lifts.
+        var par = D.pods[p].of || p;
+        return !self.closedLifts[p] && !self.closedLifts[par];
       });
       if (keep.length) this.board[n] = keep;
     }
@@ -177,26 +286,62 @@
   };
 
   Mountain.prototype.pod = function (p) { return D.pods[p] || {}; };
+  // The uphill pod a download belongs to: hours, live waits and the powder
+  // spike are all properties of the LIFT, not of the direction you ride it.
+  Mountain.prototype.par = function (p) { return (D.pods[p] && D.pods[p].of) || p; };
+  Mountain.prototype.isDown = function (p) { return !!(D.pods[p] && D.pods[p].down); };
   Mountain.prototype.liftName = function (p) { return this.pod(p).name || p; };
   Mountain.prototype.num = function (p) { return '#' + (this.pod(p).num || p); };
   Mountain.prototype.rise = function (p) { return this.pod(p).rise || 0; };
   Mountain.prototype.rideMin = function (p) { return this.pod(p).ride || 5; };
   Mountain.prototype.topOf = function (p) { return D.tops[p]; };
+  /* How much of this lap is the kind of skiing he asked for: 0 to 1. Roads and
+     cat tracks are not counted either way -- every day is part cat track, and
+     holding that against a lap would just pick the laps with no way down. */
+  Mountain.prototype.styleOf = function (runs) {
+    if (!this.styleSet || !runs || !runs.length) return 0;
+    var hit = 0, n = 0, self = this;
+    runs.forEach(function (r) {
+      if (String(D.runs[r] || '').indexOf('road') === 0) return;
+      n++; if (self.styleSet[r]) hit++;
+    });
+    return n ? hit / n : 0;
+  };
+  Mountain.prototype.styleName = function () {
+    if (!this.styleSpecs || !this.styleSpecs.length) return null;
+    return this.styleSpecs.map(function (s) { return s.label || 'custom'; }).join(' + ');
+  };
+  /* how many runs a style actually covers, so a day that comes back thin can
+     say "only 10 of your 37 tree runs are open" instead of looking broken */
+  Mountain.prototype.styleCount = function () {
+    if (!this.styleSet) return 0;
+    var n = 0; for (var k in this.styleSet) n++; return n;
+  };
   Mountain.prototype.opens = function (p) {
-    var lh = this.liveHours && this.liveHours[p];
+    var pp = this.par(p);
+    var lh = this.liveHours && (this.liveHours[p] || this.liveHours[pp]);
     if (lh && typeof lh.openMin === 'number') return lh.openMin;
-    return D.ops.blue_sky_lock.indexOf(p) >= 0 ? this.openBS : this.openMtn;
+    return D.ops.blue_sky_lock.indexOf(pp) >= 0 ? this.openBS : this.openMtn;
   };
   Mountain.prototype.closes = function (p) {
-    var lh = this.liveHours && this.liveHours[p];
+    var pp = this.par(p);
+    var lh = this.liveHours && (this.liveHours[p] || this.liveHours[pp]);
     if (lh && typeof lh.closeMin === 'number') return lh.closeMin;
     var tbl = D.ops.close[this.season];
-    return mins(tbl[p] || (this.season === 'late' ? '16:00' : '15:30'));
+    return mins(tbl[p] || tbl[pp] || (this.season === 'late' ? '16:00' : '15:30'));
   };
   Mountain.prototype.queue = function (p, t) {
     // A measured line beats a modelled one, but only near the time it was
     // measured. A 9am reading says nothing useful about a 2pm ride, so past
     // that window his daypart model takes back over.
+    if (this.isDown(p)) {
+      // HIS RULE: there are no lines for downloading. Gondola One is the one
+      // exception and carries its own queue_min row.
+      var dr = D.ops.queue_min[p];
+      if (!dr) return 0;
+      var dp = dr[daypart(t)];
+      return (dp[0] + dp[1]) / 2;
+    }
     if (this.liveWaits && this.liveAt !== null &&
         typeof this.liveWaits[p] === 'number' &&
         t >= this.liveAt - 20 && t <= this.liveAt + 90) {
@@ -301,6 +446,7 @@
 
   Mountain.prototype.score = function (leg, dest, asked) {
     var runs = leg.runs, fired = [], cost = leg.minutes, band = this.band;
+    var styleSet = this.styleSet;
     if (!ceilingOk(runs, band)) return {cost: Infinity, fired: ['USER-01']};
 
     // ROUTE-01, a ban and not a penalty: nobody at band 3 or above scoots a
@@ -347,10 +493,30 @@
     // name. This is what keeps WFO out of a normal day while leaving Sun Up
     // Catwalk as the way through.
     runs.forEach(function (r) {
+      /* A STYLE IS A STANDING ASK. The niche penalty exists to keep WFO out of
+         an ordinary day -- but on a TREE day WFO is the whole point. A run the
+         style asked for is treated like a run asked for by name. */
+      if (styleSet && styleSet[r]) return;
       if (tagTier(r) === 'niche' && asked.indexOf(r) < 0) {
         cost += 4; fired.push('tier: ' + r + ' is niche');
       }
     });
+    /* ...and the descent itself is discounted by how much of it is the skiing
+       he asked for. Without this the table prunes by TIME long before a style
+       is ever consulted, which is why a tree day came back with one tree on
+       it. Capped at six minutes so it tilts the choice without inventing a
+       route that does not work. */
+    if (styleSet) {
+      var onS = 0, nS = 0;
+      runs.forEach(function (r) {
+        if (String(D.runs[r] || '').indexOf('road') === 0) return;
+        nS++; if (styleSet[r]) onS++;
+      });
+      if (nS && onS) {
+        cost -= 6 * (onS / nS);
+        fired.push('style: ' + onS + ' of ' + nS + ' on style');
+      }
+    }
     return {cost: cost, fired: fired};
   };
 

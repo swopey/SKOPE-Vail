@@ -1,3 +1,4 @@
+/* SKOPE planner-day D7 — day styles + lap-the-lifts-you-name */
 /*
   SKOPE PLANNER — the day builder, in the browser. Part two.
 
@@ -22,20 +23,87 @@
   }
 
   // ----------------------------------------------------------- moving about
+  /* Would he ride down here instead of skiing out? Only when a download goes
+     exactly where he is going, it is running, and the ski route is mostly cat
+     track. A lower band gets the benefit sooner, because scraping a flat road
+     is worse the less confident you are. */
+  function downloadInstead(M, from, to, t, h) {
+    var pods = D().pods || {}, RR = D().runs || {}, out = null;
+    var roads = 0, n = 0;
+    (h.runs || []).forEach(function (r) {
+      n++; if (String(RR[r] || '').indexOf('road') === 0) roads++;
+    });
+    var roadShare = n ? roads / n : 0;
+    var need = (M.band <= 2) ? 0.34 : 0.60;
+    /* Two ways to qualify, because his rule has two halves. Either the way out
+       is mostly cat track, OR it is simply a long slog -- at band 1 the ski
+       out of Eagle's Nest is 35 minutes of Cub's Way and Gitalong Road three
+       times each, which is the thing he described even though only 31% of it
+       is tagged road. A download then has to be clearly faster, not just
+       available. */
+    var longSki = (M.band <= 2) ? 18 : 26;
+    var slog = (h.minutes >= longSki);
+    if (roadShare < need && !slog) return null;
+    (M.board[from] || []).forEach(function (pid) {
+      var pod = pods[pid] || {};
+      if (!pod.down) return;
+      if (M.topOf(pid) !== to) return;
+      var bt = t;
+      if (bt < M.opens(pid) || bt > M.closes(pid)) return;
+      var r = M.ride(pid, bt), mins2 = r.top - bt;
+      /* it may be slower than skiing out and still be the right call, but not
+         by a wide margin */
+      if (slog && roadShare < need) {
+        /* qualified only on length: the ride has to actually save real time */
+        if (mins2 > h.minutes * 0.75) return;
+      } else if (mins2 > h.minutes * 1.6 + 5) return;
+      if (!out || mins2 < out.minutes)
+        out = {minutes: mins2, moves: [{kind: 'lift', pid: pid, minutes: mins2, to: to, rise: r.rise}]};
+    });
+    return out;
+  }
+
   function travel(M, from, to, t, avoid, prefer, preferAt) {
     if (from === to) return {minutes: 0, moves: []};
+    var skiHome = null;
     var h = M.hop(from, to, [], avoid);
-    if (h) return {minutes: h.minutes, moves: [{kind: 'ski', runs: h.runs, minutes: h.minutes, to: to}]};
+    if (h) {
+      /* HIS RULE: "ride down when the alternative is a long flat cat track
+         that is likely crowded and icy, or when the day ends at a base you
+         are staying at." This line used to return the ski route the instant
+         one existed, so a download was never even considered on the way home
+         -- which is why his Lionshead pattern ("use Eagle's Nest to reach the
+         top of #19 and download") could not come out of the planner. A
+         download only wins when the ski alternative really is mostly road. */
+      var dl = downloadInstead(M, from, to, t, h);
+      if (dl) return dl;
+      skiHome = {minutes: h.minutes, moves: [{kind: 'ski', runs: h.runs, minutes: h.minutes, to: to}]};
+      /* A SHORT SKI OUT IS THE ANSWER. A LONG ONE IS NOT.
+         Returning here unconditionally meant the ride-aware search below only
+         ran when there was no way to ski at all, so "ski to the top of #19 and
+         download" could never be found: the download is two moves away, not
+         one. When the ski out is a slog, let the search run and compare, and
+         accept its answer only if it really rides DOWN and really saves time. */
+      if (h.minutes < ((M.band <= 2) ? 18 : 26)) return skiHome;
+    }
     // RIDING COUNTS AS GETTING THERE. Game Creek has one lift out, and reaching
     // a bowl needs a front-side ride, so when there is no ski route at all this
     // searches skis and chairs together on the clock.
     var best = {}, pq = [{c: 0, at: from, moves: []}];
     best[from] = 0;
     var guard = 0;
+    function acceptable(found) {
+      if (!skiHome) return found;
+      var ridesDown = found.moves.some(function (mv) {
+        return mv.kind === 'lift' && ((D().pods || {})[mv.pid] || {}).down;
+      });
+      if (!ridesDown) return skiHome;
+      return (found.minutes <= skiHome.minutes * 0.8) ? found : skiHome;
+    }
     while (pq.length && guard++ < 4000) {
       pq.sort(function (a, b) { return a.c - b.c; });
       var cur = pq.shift();
-      if (cur.at === to) return {minutes: cur.c, moves: cur.moves};
+      if (cur.at === to) return acceptable({minutes: cur.c, moves: cur.moves});
       if (cur.c > (best[cur.at] === undefined ? Infinity : best[cur.at]) + 1e-9) continue;
       (M.ski[cur.at] || []).forEach(function (L) {
         if (!ceil(M, L.runs)) return;
@@ -79,7 +147,7 @@
         }
       });
     }
-    return null;
+    return skiHome || null;
   }
 
   function ceil(M, runs) {
@@ -166,8 +234,28 @@
     });
     // best vertical per minute, tier 1 ahead of tier 2, fresh lines ahead of
     // ones already skied: novelty is 5 of 5 on his taste dial
+    /* A STYLE OUTRANKS EVERYTHING BUT THE SKILL BAND. If he asked for a tree
+       day, the tree laps go first; novelty and vertical-per-minute then order
+       what is left, exactly as before. Scored in thirds so two laps that are
+       much the same still fall back to the old ordering instead of chasing
+       one extra tagged run. With no style asked for, styleOf returns 0 for
+       everything and this sort is the old sort. */
+    var band3 = function (L) { return Math.round(M.styleOf(L.runs) * 3); };
     out.sort(function (a, b) {
-      return (a.tier - b.tier) || ((used[a.sig] || 0) - (used[b.sig] || 0)) ||
+      /* When a style is asked for it OUTRANKS tier. Tier prefers the gentler
+         leg, which is right for a plain day and wrong for a black day: it was
+         quietly cancelling the very thing he asked for. Ability is already a
+         hard filter elsewhere, so nothing unsafe gets through here. */
+      if (M.hasLapLifts) {
+        var la = M.lapLifts[a.pid] ? 0 : 1, lb = M.lapLifts[b.pid] ? 0 : 1;
+        if (la !== lb) return la - lb;
+      }
+      if (M.styleSet) {
+        var sa = band3(a), sb = band3(b);
+        if (sa !== sb) return sb - sa;
+      }
+      return (a.tier - b.tier) ||
+             ((used[a.sig] || 0) - (used[b.sig] || 0)) ||
              (b.rise / Math.max(b.minutes, 1) - a.rise / Math.max(a.minutes, 1));
     });
     return out;
@@ -189,6 +277,10 @@
     var rise = +pod.rise || 0;
     var cap = rise < 400 ? 2 : (rise < 900 ? 3 : 4);
     if (M.band <= 2) cap += 1;
+    /* A LIFT HE NAMED IS A LIFT HE WANTS TO LAP. The cap is there to stop a
+       day doing ten laps on the t-bar nobody asked for; it should not stop a
+       day doing what he did ask for. */
+    if (M.lapLifts && M.lapLifts[pid]) cap = Math.max(cap, 8);
     return cap;
   }
   function lapsSoFar(used, pid) { return used['__lift:' + pid] || 0; }
@@ -492,7 +584,7 @@
     return {rows: rows, clock: c, node: dest, rise: rise};
   }
 
-  function build(req) {
+  function buildOnce(req) {
     var M = new C.Mountain({band: req.band || 4, powder: !!req.powder,
                             season: req.season || 'late',
                             closedLifts: req.closedLifts || [],
@@ -500,7 +592,11 @@
                             openOnly: req.openOnly || null,
                             liveWaits: req.liveWaits || null,
                             liveHours: req.liveHours || null,
-                            liveAt: (typeof req.liveAt === 'number') ? req.liveAt : null});
+                            liveAt: (typeof req.liveAt === 'number') ? req.liveAt : null,
+                            style: req.style || null,
+                            lapLifts: req.lapLifts || [],
+                            wantRuns: req.wantRuns || [],
+                            groomedRuns: req.groomedRuns || []});
     var t0 = mins(req.startTime || '08:30');
     var start = C.place(req.start), finish = C.place(req.finish || req.start);
     var pins = {lunch: null, lunchMin: req.lunchMin || 40};
@@ -674,8 +770,40 @@
       var got = Math.round(p.lunchAt), want = Math.round(pins.lunch[1]);
       return (got >= want - early && got <= want + late) ? 0 : 1;
     }
+    /* HOW MUCH OF THIS DAY IS THE SKIING HE ASKED FOR. The lap ordering alone
+       could not deliver a style, because the day that gets chosen is picked
+       here, by score, out of every permutation built. So the style has to be
+       part of THIS comparison. Measured in twentieths so a trivial difference
+       does not outrank the day's own quality, and skipped entirely when no
+       style was asked for. */
+    function onStyle(p) {
+      if (!M.styleSet) return 0;
+      var hit = 0, n = 0, RR = D().runs || {};
+      p.rows.forEach(function (r) {
+        if (r.kind !== 'ski' || !r.runs) return;
+        r.runs.forEach(function (x) {
+          if (String(RR[x] || '').indexOf('road') === 0) return;
+          n++; if (M.styleSet[x]) hit++;
+        });
+      });
+      return n ? hit / n : 0;
+    }
+    /* Rides on the chairs he named. Same reason as onStyle: the day is chosen
+       here, so wanting to lap High Noon has to count here or it counts
+       nowhere. */
+    function lapsNamed(p) {
+      if (!M.hasLapLifts) return 0;
+      var n = 0;
+      p.rows.forEach(function (r) {
+        if (r.kind === 'lift' && M.lapLifts[r.pid]) n++;
+      });
+      return n;
+    }
     out.sort(function (a, b) {
-      return (misses(a) - misses(b)) || (a.score - b.score) || (a.finish - b.finish);
+      return (misses(a) - misses(b)) ||
+             (lapsNamed(b) - lapsNamed(a)) ||
+             (Math.round(onStyle(b) * 20) - Math.round(onStyle(a) * 20)) ||
+             (a.score - b.score) || (a.finish - b.finish);
     });
     return out[0] || null;
   }
@@ -707,8 +835,17 @@
         var late = res ? W.reservation_late : W.walkin_late;
         var early = res ? W.reservation_early : W.walkin_early;
         got = Math.round(got); want = Math.round(want);
-        if (got > want + late || got < want - early)
-          bad.push(req.lunch[0] + ' at ' + hhmm(got) + ', asked for ' + hhmm(want));
+        /* HIS RULE: UNLESS IT IS A RESERVATION, THERE IS WIGGLE ROOM.
+           Missing the minute at a walk-in was killing the whole day, so a
+           beginner or intermediate asking for Mid-Vail at 12:30 got no day
+           at all and the app fell back to a smaller one that left lifts out.
+           You do not get turned away from a cafeteria for being late. A
+           reservation still has to be kept, and that still fails the day. */
+        if (got > want + late || got < want - early) {
+          if (res) bad.push(req.lunch[0] + ' at ' + hhmm(got) + ', asked for ' + hhmm(want));
+          else note.push('lunch at ' + req.lunch[0] + ' came out ' + hhmm(got) +
+                         ' rather than ' + hhmm(want) + ', which a walk-in allows');
+        }
       }
     }
     // THE LAST CHAIR IS NEVER A GONDOLA. You stay up top with your skis on.
@@ -735,6 +872,33 @@
     if (droppedLifts.length)
       note.push('out of reach at this level, so left out: ' + droppedLifts.join(', '));
     return {bad: bad, note: note, ok: !bad.length};
+  }
+
+  /* HIS RULE: UNLESS IT IS A RESERVATION, THERE IS WIGGLE ROOM.
+     Mid-Vail at 12:00 builds a 16 ride day and Mid-Vail at 13:00 builds a
+     14 ride day, but Mid-Vail at 12:30 built NO day at all, so the app fell
+     back to a cut-down day that left lifts out and the card read as though
+     an intermediate could not ride Wildwood. One minute should never cost
+     you the day. At a walk-in the time slides a little until it fits, and
+     the day you get is the proper one. A reservation is kept to the minute,
+     because that is a table someone is holding for you. */
+  function build(req) {
+    var first = buildOnce(req);
+    if (first || !req.lunch || !req.lunch.length) return first;
+    var venue = D().ops.venues[req.lunch[0]];
+    if (!venue || venue.reservation) return first;
+    var want = mins(req.lunch[1]);
+    var tries = [10, -10, 20, -20, 30, -30, 45, -45];
+    for (var i = 0; i < tries.length; i++) {
+      var t = want + tries[i];
+      if (t < 11 * 60 || t > 14 * 60 + 30) continue;
+      var alt = {};
+      for (var k in req) alt[k] = req[k];
+      alt.lunch = [req.lunch[0], hhmm(t)];
+      var p = buildOnce(alt);
+      if (p) { p.lunchMoved = tries[i]; return p; }
+    }
+    return first;
   }
 
   root.SKOPE_PLANNER = {build: build, audit: audit, travel: travel, orders: orders,
