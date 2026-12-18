@@ -1,4 +1,4 @@
-/* SKOPE bridge A12 - his rules for the runs Vail does not publish - 2026-12-16 */
+/* SKOPE bridge A13 - the card names the finish he asked for - 2026-12-18 */
 /*
   THE BRIDGE. His built screen on the outside, the real planner underneath.
 
@@ -18,7 +18,7 @@
   'use strict';
   var C, P, PR, READY = false, LAST = null, LIVE = null, DATA = null, TRAILS = null, PENDING = null, ASKED = false, LUNCHMISS = null;
   var FEEDT0 = Date.now(), LIVEIN = false, TRAILSIN = false, TRAILRAW = null, TRAILWHY = null;
-  var BUILDTAG = 'A12';
+  var BUILDTAG = 'A13';
   function FEEDSIN() { return LIVEIN && TRAILSIN; }
 
   var SYM = {e: '●', m: '■', b: '◆', x: '◆◆'};
@@ -148,7 +148,14 @@
     var bits = [lifts.length + ' lift rides'];
     bits.push(Math.round(plan.rise).toLocaleString() + ' vertical feet');
     if (plan.lunchAt) bits.push('lunch at ' + C.hhmm(plan.lunchAt));
-    return bits.join(', ') + ', and you are back at ' + startName(plan) +
+    /* A13: WHERE THE DAY ENDS IS WHERE HE ASKED IT TO END.
+       This always named the START, so "end at Lionshead" came back as
+       "you are back at Golden Peak at 3:21" while the run-by-run finished at
+       Born Free. It names the finish he asked for now, and only says "back
+       at" when the day really does end where it began. */
+    var fin = (LAST && LAST.req && LAST.req.finish) || (req && req.finish) || startName(plan);
+    var same = String(fin).toLowerCase() === String(startName(plan)).toLowerCase();
+    return bits.join(', ') + ', and you ' + (same ? 'are back at ' : 'finish at ') + fin +
            ' at ' + C.hhmm(plan.finish) + '.';
   }
 

@@ -1,4 +1,4 @@
-/* SKOPE map B101 */
+/* SKOPE map B104 */
 /*
   THE LIVE MAP. Faces the way you are going, zoomed in, with the dot and the
   line ahead of you, the way a maps app does.
@@ -225,7 +225,7 @@
   /* THE PLAN, DRAWN. The route source was being created and then never given
      anything, so this screen was satellite and a dot and nothing else. The
      day's runs are pulled out of the map file by name and laid down in order. */
-  var BUILD = 'B101';          /* kept in step with line 1 by the build check */
+  var BUILD = 'B104';          /* kept in step with line 1 by the build check */
   var CUTS = null;            /* the locked cut point for each transition */
   var RUNOUT = null;          /* the shared bottom line into a lift base */
   var LIFTEND = null;         /* which end of each lift is the base */
@@ -867,6 +867,79 @@
               });
             });
             if (bestF) exitPt = bestF;
+            /* B109: A CUT AT THE FAR END OF ONE OF HIS LINES MEANS LEAVE
+               WHERE THAT LINE STARTS. The cut for Cub's Way onto Lodgepole
+               Gulch sits at the top of Lodgepole Gulch, which is the far end
+               of his Columbine > Lodgepole Gulch line. Cub's Way was cut at
+               the point of its own line nearest that spot, which is round
+               the far side of its hairpin, so the map skied the whole loop
+               before crossing over: the red loop on lap 10. His green takes
+               the line where it leaves Cub's Way at the junction. So when a
+               cut misses the run you are on, and a line of his runs from that
+               cut back to this run, you leave the run where his line meets
+               it. */
+            else {
+              var bestC = null, bdC = 15, pathC = null, nmC = null;
+              LINES.features.forEach(function (f) {
+                var pr = f.properties || {}, g = f.geometry;
+                if (!pr.locked || pr.k === 'lift' || !g || g.type !== 'LineString') return;
+                var c = g.coordinates, a0 = Math.sqrt(d2(c[0], exitPt)), a1 = Math.sqrt(d2(c[c.length - 1], exitPt));
+                if (Math.min(a0, a1) > 15) return;
+                var other = a0 <= a1 ? c[c.length - 1] : c[0];
+                st.geo.forEach(function (h) {
+                  var nn = nearOn(h, other), dd = Math.sqrt(nn.dist);
+                  if (dd < bdC) { bdC = dd; bestC = nn.pt; pathC = a0 <= a1 ? c.slice().reverse() : c.slice(); nmC = pr.n || pr.nm; }
+                });
+              });
+              if (bestC) {
+                /* B110: HIS LINE SAYS WHICH RUN IT LEAVES FROM. "Columbine >
+                   Lodgepole Gulch" starts on Columbine. Cub's Way crosses
+                   Columbine at the bottom of its bend, so that is where you
+                   step onto Columbine, ride its own line to where his line
+                   starts, and go. Without this the route rode Cub's Way on
+                   round the bend first: the corner he drew green. */
+                var fromRun = String(nmC || '').split(' > ')[0];
+                if (fromRun && fromRun !== st.key) {
+                  var start = pathC[0], bestX = null, bdX = -1;
+                  LINES.features.forEach(function (f) {
+                    var pr = f.properties || {}, g = f.geometry;
+                    if ((pr.n || pr.nm) !== fromRun || !g || g.type !== 'LineString') return;
+                    var X = g.coordinates, js = nearOn(X, start);
+                    if (Math.sqrt(js.dist) > 5) return;
+                    /* where the two lines actually CROSS: segment against
+                       segment, so the step onto Columbine sits exactly on
+                       both lines and the rest is Columbine's own points */
+                    var xs = function (a, b, c, d) {
+                      var r1 = b[0] - a[0], r2 = b[1] - a[1], s1 = d[0] - c[0], s2 = d[1] - c[1];
+                      var den = r1 * s2 - r2 * s1;
+                      if (Math.abs(den) < 1e-16) return null;
+                      var t = ((c[0] - a[0]) * s2 - (c[1] - a[1]) * s1) / den;
+                      var u = ((c[0] - a[0]) * r2 - (c[1] - a[1]) * r1) / den;
+                      if (t < 0 || t > 1 || u < 0 || u > 1) return null;
+                      return [a[0] + t * r1, a[1] + t * r2];
+                    };
+                    for (var k = 0; k + 1 < X.length; k++) {
+                      var on = null;
+                      st.geo.forEach(function (h) {
+                        for (var q = 0; q + 1 < h.length && !on; q++) on = xs(X[k], X[k + 1], h[q], h[q + 1]);
+                      });
+                      if (!on) continue;
+                      /* along Columbine from the crossing to where his line starts */
+                      var seg = k + 1 <= js.i + 1 ? [on].concat(X.slice(k + 1, js.i + 2)) : [on].concat(X.slice(js.i + 1, k + 1).reverse());
+                      var len = 0;
+                      for (var z = 1; z < seg.length; z++) len += Math.sqrt(d2(seg[z - 1], seg[z]));
+                      if (len > bdX && len < 150) { bdX = len; bestX = {on: on, seg: seg}; }
+                    }
+                  });
+                  if (bestX && bdX > 10) { bestC = bestX.on; pathC = bestX.seg.slice(1).concat(pathC); }
+                }
+                /* the next run still starts at the cut, and his line, on its
+                   own points, is the way across */
+                st._arrive = exitPt;
+                st._viaPath = [bestC].concat(pathC);
+                exitPt = bestC;
+              }
+            }
           }
         }
       } else if (nx && nx.kind === 'lift') {
