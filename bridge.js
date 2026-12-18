@@ -1,4 +1,4 @@
-/* SKOPE bridge A14 - passes on a download he asked for - 2026-12-18 */
+/* SKOPE bridge A15 - asks a beginner first, works out the ski-it numbers after - 2026-12-18 */
 /*
   THE BRIDGE. His built screen on the outside, the real planner underneath.
 
@@ -18,7 +18,7 @@
   'use strict';
   var C, P, PR, READY = false, LAST = null, LIVE = null, DATA = null, TRAILS = null, PENDING = null, ASKED = false, LUNCHMISS = null, PENDDL = null, DLASKED = false;
   var FEEDT0 = Date.now(), LIVEIN = false, TRAILSIN = false, TRAILRAW = null, TRAILWHY = null;
-  var BUILDTAG = 'A14';
+  var BUILDTAG = 'A15';
   function FEEDSIN() { return LIVEIN && TRAILSIN; }
 
   var SYM = {e: '●', m: '■', b: '◆', x: '◆◆'};
@@ -548,30 +548,40 @@
           return r.kind === 'lift' && r.pid !== 'p6dm' && (DATA.pods[r.pid] || {}).down;
         });
         if (dlRows.length) {
-          var noDl = {}; for (var k4 in req) noDl[k4] = req[k4];
-          noDl.download = {none: true};
-          var skiPlan = null;
-          try { skiPlan = P.build(noDl); } catch (e4) { skiPlan = null; }
+          /* ASK FIRST, WORK OUT THE OTHER DAY AFTER. Building the skied-out
+             day before showing anything doubled the wait, and on a phone the
+             screen just went blank. So the question goes up straight away
+             with the ride-down numbers, and the ski-it numbers are added a
+             moment later. */
           var names = [];
           dlRows.forEach(function (r) {
             var nm = (DATA.pods[r.pid] || {}).name || r.pid;
             if (names.indexOf(nm) < 0) names.push(nm);
           });
           var hm = function (m) { return C.hhmm ? C.hhmm(m) : String(m); };
-          var msg = 'One thing first. At your level, getting down from parts of this day means long, flat cat tracks that are often crowded and icy. ' +
-            'Riding ' + names.join(' and ') + ' down instead is quicker and easier on your legs. ';
-          if (skiPlan) {
-            msg += 'Riding down: you finish at ' + hm(plan.finish) + ' with ' + Math.round(plan.rise).toLocaleString() + ' ft. ' +
-              'Skiing it all the way: you finish at ' + hm(skiPlan.finish) + ' with ' + Math.round(skiPlan.rise).toLocaleString() + ' ft, with more time on the flats. ';
-          } else {
-            msg += 'Skiing every way out instead, I could not fit this day in at a beginner pace, so it would need the ride down or a shorter plan. ';
-          }
-          msg += 'Do you want to ride down, or ski it?';
+          var head = 'One thing first. At your level, getting down from parts of this day means long, flat cat tracks that are often crowded and icy. ' +
+            'Riding ' + names.join(' and ') + ' down instead is quicker and easier on your legs. ' +
+            'Riding down: you finish at ' + hm(plan.finish) + ' with ' + Math.round(plan.rise).toLocaleString() + ' ft. ';
+          var tail = 'Do you want to ride down, or ski it?';
           PENDDL = text;
           var w5 = document.getElementById('daywait');
           if (w5) w5.remove();
           var ans5 = document.getElementById('dayans');
-          if (ans5) { ans5.textContent = msg; reveal('dayans'); }
+          if (ans5) {
+            ans5.textContent = head + 'Working out the ski-it version… ' + tail;
+            reveal('dayans');
+          }
+          var noDl = {}; for (var k4 in req) noDl[k4] = req[k4];
+          noDl.download = {none: true};
+          setTimeout(function () {
+            var skiPlan = null;
+            try { skiPlan = P.build(noDl); } catch (e4) { skiPlan = null; }
+            if (!PENDDL || !ans5) return;
+            ans5.textContent = head + (skiPlan
+              ? 'Skiing it all the way: you finish at ' + hm(skiPlan.finish) + ' with ' +
+                Math.round(skiPlan.rise).toLocaleString() + ' ft, with more time on the flats. '
+              : 'Skiing every way out instead, I could not fit this day in at a beginner pace, so it would need the ride down or a shorter plan. ') + tail;
+          }, 60);
           return;
         }
       }
