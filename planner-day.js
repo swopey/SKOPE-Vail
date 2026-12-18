@@ -1,4 +1,4 @@
-/* SKOPE planner-day D7 — day styles + lap-the-lifts-you-name */
+/* SKOPE planner-day D8 - downloads only when he asks (except #6 to its mid station) - 2026-12-18 */
 /*
   SKOPE PLANNER — the day builder, in the browser. Part two.
 
@@ -27,6 +27,30 @@
      exactly where he is going, it is running, and the ski route is mostly cat
      track. A lower band gets the benefit sooner, because scraping a flat road
      is worse the less confident you are. */
+  /* HIS RULE (2026-12-18): "people are not gonna typically download for the
+     sake of downloading." The one ride down that earns its place by itself is
+     Riva Bahn from the top to its MID station: it puts you on the runs off
+     the mid station, the terrain park and the Golden Peak T-bar. Every other
+     download happens only when the day he typed asks for one -- at the end
+     of the day, for lunch, or anywhere if he just said "download". */
+  function dlWanted(M) {
+    var dl = M._dl;
+    if (!dl) return false;
+    return !!(dl.any || (dl.end && M._purpose === 'home') || (dl.lunch && M._purpose === 'lunch'));
+  }
+  function dlOK(M, pid) {
+    if (pid === 'p6dm') return true;
+    /* no way to ski there at this level -- early season with no snow at the
+       bottom, or a beginner above a cat track they cannot ski -- the ride
+       down is the only way, asked for or not */
+    if (M._forced) return true;
+    /* a true beginner keeps his September pattern (download rather than
+       scrape a long flat cat track) until he says otherwise: without it no
+       beginner day can be built at all */
+    if (M.band <= 1) return true;
+    return dlWanted(M);
+  }
+
   function downloadInstead(M, from, to, t, h) {
     var pods = D().pods || {}, RR = D().runs || {}, out = null;
     var roads = 0, n = 0;
@@ -43,17 +67,21 @@
        available. */
     var longSki = (M.band <= 2) ? 18 : 26;
     var slog = (h.minutes >= longSki);
-    if (roadShare < need && !slog) return null;
+    var asked = dlWanted(M);
+    if (!asked && roadShare < need && !slog) return null;
     (M.board[from] || []).forEach(function (pid) {
       var pod = pods[pid] || {};
       if (!pod.down) return;
+      if (!dlOK(M, pid)) return;
       if (M.topOf(pid) !== to) return;
       var bt = t;
       if (bt < M.opens(pid) || bt > M.closes(pid)) return;
       var r = M.ride(pid, bt), mins2 = r.top - bt;
       /* it may be slower than skiing out and still be the right call, but not
          by a wide margin */
-      if (slog && roadShare < need) {
+      if (asked) {
+        /* he asked to ride down: any download that goes where he is going */
+      } else if (slog && roadShare < need) {
         /* qualified only on length: the ride has to actually save real time */
         if (mins2 > h.minutes * 0.75) return;
       } else if (mins2 > h.minutes * 1.6 + 5) return;
@@ -67,6 +95,7 @@
     if (from === to) return {minutes: 0, moves: []};
     var skiHome = null;
     var h = M.hop(from, to, [], avoid);
+    M._forced = !h || !ceil(M, h.runs);
     if (h) {
       /* HIS RULE: "ride down when the alternative is a long flat cat track
          that is likely crowded and icy, or when the day ends at a base you
@@ -84,13 +113,22 @@
          download" could never be found: the download is two moves away, not
          one. When the ski out is a slog, let the search run and compare, and
          accept its answer only if it really rides DOWN and really saves time. */
-      if (h.minutes < ((M.band <= 2) ? 18 : 26)) return skiHome;
+      if (h.minutes < ((M.band <= 2) ? 18 : 26) && !dlWanted(M)) return skiHome;
     }
     // RIDING COUNTS AS GETTING THERE. Game Creek has one lift out, and reaching
     // a bowl needs a front-side ride, so when there is no ski route at all this
     // searches skis and chairs together on the clock.
-    var best = {}, pq = [{c: 0, at: from, moves: []}];
-    best[from] = 0;
+    /* ASKED TO RIDE DOWN: the search has to find a way that includes a ride
+       down, not just the fastest way, or skiing out always wins the race. */
+    /* asked to ride down: look for a way that rides down first, and only
+       if there is none fall back to the plain fastest way */
+    var __tries = dlWanted(M) ? [true, false] : [false];
+    for (var __ti = 0; __ti < __tries.length; __ti++) {
+      var __got = (function (__nd) {
+    var needDown = __nd;
+    function K(at, dn) { return needDown && dn ? at + '|d' : at; }
+    var best = {}, pq = [{c: 0, at: from, moves: [], dn: false}];
+    best[K(from, false)] = 0;
     var guard = 0;
     function acceptable(found) {
       if (!skiHome) return found;
@@ -98,20 +136,25 @@
         return mv.kind === 'lift' && ((D().pods || {})[mv.pid] || {}).down;
       });
       if (!ridesDown) return skiHome;
+      /* asked for a download: ride down if there is one to ride, as long as
+         it is not a silly detour */
+      if (dlWanted(M)) return (found.minutes <= skiHome.minutes * 1.6 + 10) ? found : skiHome;
       return (found.minutes <= skiHome.minutes * 0.8) ? found : skiHome;
     }
     while (pq.length && guard++ < 4000) {
       pq.sort(function (a, b) { return a.c - b.c; });
       var cur = pq.shift();
-      if (cur.at === to) return acceptable({minutes: cur.c, moves: cur.moves});
-      if (cur.c > (best[cur.at] === undefined ? Infinity : best[cur.at]) + 1e-9) continue;
+      if (cur.at === to && (!needDown || cur.dn)) return acceptable({minutes: cur.c, moves: cur.moves});
+      var ck = K(cur.at, cur.dn);
+      if (cur.c > (best[ck] === undefined ? Infinity : best[ck]) + 1e-9) continue;
       (M.ski[cur.at] || []).forEach(function (L) {
         if (!ceil(M, L.runs)) return;
         var pc = M.pace(L.runs, L.minutes);
         var pm = pc.minutes + Math.max(0, L.runs.length - 1) * D().ops.buffer.stop * M.stopScale();
         var nc = cur.c + pm;
-        if (nc < (best[L.to] === undefined ? Infinity : best[L.to]) - 1e-9) {
-          best[L.to] = nc;
+        var lk = K(L.to, cur.dn);
+        if (nc < (best[lk] === undefined ? Infinity : best[lk]) - 1e-9) {
+          best[lk] = nc;
           /* B82 data: two runs he says do not join never land back to back,
              however the day happens to be stitched together. */
           var __lastSki = null;
@@ -126,10 +169,14 @@
             for (var __y = 0; __y < __NL.length; __y++)
               if (__NL[__y][0] === __lastSki && __NL[__y][1] === L.runs[0]) return;
           }
-          pq.push({c: nc, at: L.to, moves: cur.moves.concat([{kind: 'ski', runs: L.runs, minutes: pm, to: L.to}])});
+          pq.push({c: nc, at: L.to, dn: (needDown && !(M._dl && M._dl.any)) ? false : cur.dn, moves: cur.moves.concat([{kind: 'ski', runs: L.runs, minutes: pm, to: L.to}])});
         }
       });
       (M.board[cur.at] || []).forEach(function (pid) {
+        /* a ride down he did not ask for is not a way to get anywhere --
+           unless there is no way to ski there at all (early season, when the
+           bottom of the mountain has no snow and the gondola is the way off) */
+        if (((D().pods || {})[pid] || {}).down && !dlOK(M, pid)) return;
         var bt = t + cur.c;
         if (bt < M.opens(pid) || bt > M.closes(pid)) return;
         var r = M.ride(pid, bt), top = M.topOf(pid);
@@ -141,11 +188,19 @@
         // FORCED MEANS FORCED. A head start was not enough, because a 1,517 ft
         // ride can never win a race against a 188 ft one.
         if (prefer && prefer.length && cur.at === preferAt && prefer.indexOf(pid) < 0) return;
-        if (nc < (best[top] === undefined ? Infinity : best[top]) - 1e-9) {
-          best[top] = nc;
-          pq.push({c: nc, at: top, moves: cur.moves.concat([{kind: 'lift', pid: pid, minutes: nc - cur.c, to: top, rise: r.rise}])});
+        /* the ride down he asked for: at the end of the day it has to be the
+           LAST move, into the base; #6 to its mid station does not count */
+        var isDl = !!((D().pods || {})[pid] || {}).down && pid !== 'p6dm';
+        var ndn = (needDown && !(M._dl && M._dl.any)) ? isDl : (cur.dn || isDl), tk = K(top, ndn);
+        if (nc < (best[tk] === undefined ? Infinity : best[tk]) - 1e-9) {
+          best[tk] = nc;
+          pq.push({c: nc, at: top, dn: ndn, moves: cur.moves.concat([{kind: 'lift', pid: pid, minutes: nc - cur.c, to: top, rise: r.rise}])});
         }
       });
+    }
+        return undefined;
+      })(__tries[__ti]);
+      if (__got) return __got;
     }
     return skiHome || null;
   }
@@ -553,7 +608,9 @@
     var dest = D().ops.venues[venue].node;
     if (!dest) return null;
     var rows = [], c = clock, rise = 0;
+    M._purpose = 'lunch';
     var tr = travel(M, node, dest, c);
+    M._purpose = null;
     if (!tr) return null;
     var rideIn = tr.moves.reduce(function (a, m) { return a + m.minutes; }, 0);
     var W = D().ops.lunch_window;
@@ -562,7 +619,9 @@
       var st = stretch(M, node, c, want - rideIn, seenPaths(state.allRows || []),
                        rows, 0, node, 6, true);
       c = st.clock; rise += st.rise; node = st.node;
+      M._purpose = 'lunch';
       tr = travel(M, node, dest, c);
+      M._purpose = null;
       if (!tr) return null;
     }
     tr.moves.forEach(function (mv) {
@@ -597,6 +656,7 @@
                             lapLifts: req.lapLifts || [],
                             wantRuns: req.wantRuns || [],
                             groomedRuns: req.groomedRuns || []});
+    M._dl = req.download || null;
     var t0 = mins(req.startTime || '08:30');
     var start = C.place(req.start), finish = C.place(req.finish || req.start);
     var pins = {lunch: null, lunchMin: req.lunchMin || 40};
@@ -723,6 +783,38 @@
     }
     if (!done) return null;
 
+    /* "DOWNLOAD AT THE END" MEANS THE DAY ENDS ON A RIDE DOWN. Skiing the
+       last runs down to the bottom and only then looking for a download left
+       nothing to ride. So the way home is: get to where a download into the
+       finish boards (Mid-Vail for Gondola One, Eagle's Nest or the top of
+       #8 for Lionshead, the top of #20 for Cascade), then ride it down. */
+    function homeTrip(node, c) {
+      var dl = M._dl;
+      if (dl && (dl.end || dl.any)) {
+        var bestT = null;
+        Object.keys(M.board).forEach(function (bn) {
+          (M.board[bn] || []).forEach(function (pid) {
+            var pod = (D().pods || {})[pid] || {};
+            if (!pod.down || pid === 'p6dm' || M.topOf(pid) !== finish) return;
+            var t1 = (bn === node) ? {minutes: 0, moves: []} : travel(M, node, bn, c);
+            if (!t1) return;
+            var bt = c + t1.minutes;
+            if (bt < M.opens(pid) || bt > M.closes(pid)) return;
+            var r = M.ride(pid, bt), m2 = r.top - bt;
+            var tot = t1.minutes + m2;
+            if (!bestT || tot < bestT.minutes)
+              bestT = {minutes: tot, bn: bn, rideMin: m2,
+                       moves: t1.moves.concat([{kind: 'lift', pid: pid, minutes: m2, to: finish, rise: r.rise}])};
+          });
+        });
+        if (bestT) return bestT;
+      }
+      M._purpose = 'home';
+      var h0 = travel(M, node, finish, c);
+      M._purpose = null;
+      return h0;
+    }
+
     var out = [];
     done.slice(0, 6).forEach(function (S) {
       if (pins.lunch && !S.lunchDone) return;
@@ -740,7 +832,7 @@
            three quarters of an hour. Stretch, see where that leaves you,
            measure the way home again, and use whatever is still going. */
         for (var pass = 0; pass < 4; pass++) {
-          var home0 = travel(M, node, finish, c);
+          var home0 = homeTrip(node, c);
           if (!home0) break;
           var budget = mins(req.finishBy) - home0.minutes;
           if (budget <= c + 1) break;
@@ -749,7 +841,7 @@
           c = st2.clock; rise += st2.rise; node = st2.node;
         }
       }
-      var home = travel(M, node, finish, c);
+      var home = homeTrip(node, c);
       if (!home) return;
       home.moves.forEach(function (mv) {
         if (mv.kind === 'lift') { rws.push({kind: 'lift', pid: mv.pid, at: c, rise: mv.rise, access: true}); rise += mv.rise; }

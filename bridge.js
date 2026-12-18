@@ -1,4 +1,4 @@
-/* SKOPE bridge A13 - the card names the finish he asked for - 2026-12-18 */
+/* SKOPE bridge A14 - passes on a download he asked for - 2026-12-18 */
 /*
   THE BRIDGE. His built screen on the outside, the real planner underneath.
 
@@ -18,7 +18,7 @@
   'use strict';
   var C, P, PR, READY = false, LAST = null, LIVE = null, DATA = null, TRAILS = null, PENDING = null, ASKED = false, LUNCHMISS = null;
   var FEEDT0 = Date.now(), LIVEIN = false, TRAILSIN = false, TRAILRAW = null, TRAILWHY = null;
-  var BUILDTAG = 'A13';
+  var BUILDTAG = 'A14';
   function FEEDSIN() { return LIVEIN && TRAILSIN; }
 
   var SYM = {e: '●', m: '■', b: '◆', x: '◆◆'};
@@ -440,6 +440,7 @@
              finishBy: parsed.finishBy || '15:30',
              band: parsed.band || 4, areas: parsed.areas,
              powder: parsed.powder, season: 'early', lunch: parsed.lunch,
+             download: parsed.download || null,
              beam: parsed.areas && parsed.areas.length > 5 ? 40 : 24};
       // What is actually turning on the hill, if the feed answered in time.
       if (LIVE && LIVE.count) {

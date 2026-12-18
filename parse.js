@@ -1,4 +1,4 @@
-/* SKOPE parse R2 - "Lionshead to Vail Village" is a start and a finish - 2026-12-18 */
+/* SKOPE parse R3 - reads "download" - 2026-12-18 */
 /*
   WHAT HE TYPED, TURNED INTO A REQUEST.
 
@@ -203,6 +203,22 @@
       var lt = tail.match(/\b(\d{1,2}[:.]?\d{0,2}\s*(?:am|pm)?|noon)\b/);
       var when = lt ? clock(lt[1]) : '12:30';
       if (venue && !req.noLunch) req.lunch = [venue, when];
+    }
+
+    /* DOWNLOADING IS HIS CALL, NOT THE PLANNER'S. People do not ride a lift
+       down for the sake of it, so SKOPE only plans one when the day says so:
+       "download at the end", "download for lunch", or just "download". */
+    var dlm = t.match(/\b(down ?load(?:ing)?|ride (?:it |the [a-z#0-9 ]{2,20} )?down|take (?:the )?(?:gondola|lift) down)\b/);
+    if (dlm) {
+      /* only the clause the word is in: "lunch at Mid-Vail at noon, download
+         at the end" is a download at the end, not one for lunch */
+      var cs = Math.max(t.lastIndexOf(',', dlm.index), t.lastIndexOf('.', dlm.index), t.lastIndexOf(';', dlm.index)) + 1;
+      var ceA = [',', '.', ';'].map(function (ch) { var i = t.indexOf(ch, dlm.index); return i < 0 ? t.length : i; });
+      var around = t.slice(cs, Math.min.apply(null, ceA));
+      var dl = {any: false, end: /\b(end|finish|home|last|done|out|back down|close)\b/.test(around),
+                lunch: /\blunch\b/.test(around)};
+      if (!dl.end && !dl.lunch) dl.any = true;
+      req.download = dl;
     }
 
     // a run or lift named outright is a PIN and outranks the inferred style
