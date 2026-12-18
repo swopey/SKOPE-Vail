@@ -1,4 +1,4 @@
-/* SKOPE map B105 */
+/* SKOPE map B107 */
 /*
   THE LIVE MAP. Faces the way you are going, zoomed in, with the dot and the
   line ahead of you, the way a maps app does.
@@ -225,7 +225,7 @@
   /* THE PLAN, DRAWN. The route source was being created and then never given
      anything, so this screen was satellite and a dot and nothing else. The
      day's runs are pulled out of the map file by name and laid down in order. */
-  var BUILD = 'B105';          /* kept in step with line 1 by the build check */
+  var BUILD = 'B107';          /* kept in step with line 1 by the build check */
   var CUTS = null;            /* the locked cut point for each transition */
   var RUNOUT = null;          /* the shared bottom line into a lift base */
   var LIFTEND = null;         /* which end of each lift is the base */
@@ -2065,7 +2065,7 @@
          a join are lifts, the join is the direct line between the two
          terminals or it is nothing at all. */
       var liftToLift = (sA.kind === 'lift' && sB.kind === 'lift');
-      var bridge = null, bbest = Infinity;
+      var bridge = null, bbest = Infinity, bEnds = null;
       if (!liftToLift) LINES.features.forEach(function (f) {
         var pr = f.properties || {}, g2 = f.geometry;
         if (!g2 || g2.type !== 'LineString' || g2.coordinates.length < 2) return;
@@ -2105,6 +2105,17 @@
            (upper) right at the top of #4. His connectors without a ">" are
            untouched. */
         if (!mine && /\s>\s/.test(pr.n || '') && !ownPiece(pr.n, sA, sB)) return;
+        /* B111: A LINE HE DREW FOR ANOTHER STEP HAS TO ARRIVE.
+           His "p4 > Ramshorn" was carrying getting off #11 onto Ramshorn and
+           off #4 onto Yeti's Face, and "p7 > Hunky Dory" off Game Creek onto
+           Showboat. Being his lines they outscored every real line, but each
+           one stopped 32 to 44 m short of the run it was standing in for:
+           the stub at the top of #11 (lap 8), the wrong turn off #4 (lap 18)
+           and the missing piece into Showboat (lap 12). Where his lines are
+           rightly shared, off #3 or #17 onto Hunky Dory or off #7 onto Lost
+           Boy, they land within 5 m. So one of his lines drawn for another
+           step only counts if it actually reaches the run, within 25 m. */
+        if (!mine && /\s>\s/.test(pr.n || '') && db > 25) return;
         var lim = mine ? 220 : ((sA.kind === 'lift' || sB.kind === 'lift') ? 80 : 55);
         if (da > lim || db > lim) return;
         var cut = sliceLine(l, na, nb);
@@ -2144,7 +2155,7 @@
         }
         if (cut.length > 3 && onCable / cut.length >= 0.88) return;
         var score = da + db - (pr.locked ? 1000 : 0) - (mine ? 100000 : 0);
-        if (score < bbest) { bbest = score; bridge = cut; }
+        if (score < bbest) { bbest = score; bridge = cut; bEnds = {da: da, db: db, mine: mine}; }
       });
       /* B77: TWO LINES WHEN ONE WILL NOT DO.
          Off Columbine the way down is a short stretch of Upper Lion's Way
@@ -2155,7 +2166,16 @@
          carry a join, try two that touch each other. The junction is the
          safety: both halves are surveyed lines that genuinely meet, so no
          route is invented, and the length cap still has to pass. */
-      if (!bridge && !liftToLift) {
+      /* B114: A JOIN STARTS WHERE YOU ARE. Off Christmas the map took his
+         Cady's Cafe Cut Over from its nearest point, 30 m from where
+         Christmas ends, so the line jumped a gap and then ran the cut over's
+         long way round: the red he drew on lap 23. The short Swingsville
+         line starts exactly at the end of Christmas and meets the cut over,
+         which is his green. So when one line can only be picked up well
+         away from either end, two touching lines that start and finish
+         where you actually are win. */
+      var farEnds = bridge && bEnds && !bEnds.mine && sA.kind === 'run' && sB.kind === 'run' && (bEnds.da > 15 || bEnds.db > 15);
+      if ((!bridge || farEnds) && !liftToLift) {
         var nearA = [], nearB = [];
         LINES.features.forEach(function (f) {
           var pr = f.properties || {}, g2 = f.geometry;
@@ -2178,7 +2198,7 @@
           if (o[o.length - 1] !== l[l.length - 1]) o.push(l[l.length - 1]);
           return o;
         }
-        var b2 = null, b2best = Infinity;
+        var b2 = null, b2best = Infinity, b2Ends = null;
         nearA.forEach(function (X) {
           var tx = thin(X.l, 25);
           nearB.forEach(function (Y) {
@@ -2203,10 +2223,10 @@
                out and back. Tightened to 1.6. */
             if (tot > m * 1.6 + 40) return;
             var sc = X.d + Y.d + tot * 0.05 - ((X.pr.locked || Y.pr.locked) ? 1000 : 0);
-            if (sc < b2best) { b2best = sc; b2 = c1.concat(c2.slice(1)); }
+            if (sc < b2best) { b2best = sc; b2 = c1.concat(c2.slice(1)); b2Ends = {a: X.d, b: Y.d}; }
           });
         });
-        if (b2) bridge = b2;
+        if (b2 && (!bridge || (b2Ends && b2Ends.a <= 15 && b2Ends.b <= 15))) bridge = b2;
       }
       if (bridge) {
         /* THE NEXT STEP STARTS WHERE THE JOIN ARRIVES.
@@ -2239,6 +2259,15 @@
           sB.lines[bi2] = trimmed.length >= 2 ? trimmed : bl;
           break;
         }
+        /* B115: A JOIN THAT IS NO LONGER NEEDED IS NOT DRAWN. Boomer into
+           Flap Jack: the trim above moved Flap Jack's start onto the very
+           point Boomer ends, and the 10 m join built before that was still
+           drawn, sticking out north of the junction and back: the red tick
+           he put there on lap 4. If the next step now starts where you are,
+           there is nothing left to join. */
+        if (sB.kind !== 'lift' && sB.lines.some(function (l) {
+              return l.length > 1 && (Math.sqrt(d2(l[0], pA)) <= 3 || Math.sqrt(d2(l[l.length - 1], pA)) <= 3);
+            })) continue;
         /* B62: THE RUN WAS FACING THE WRONG WAY.
            Off the top of Avanti, Eagle's Nest Ridge is drawn 164 m SOUTH
            while Pickeroon is north, so this join set off from the very point
@@ -2559,6 +2588,17 @@
         nn2 = steps[k + 1];
         if (nn2 && nn2.kind === 'lift' && RUNOUT && RUNOUT[nn2.key] && RUNOUT[nn2.key].line)
           ROL.push(RUNOUT[nn2.key].line);
+        /* B112: HIS BOTTOM-OF AND TOP-OF LINES ARE PART OF THE STEP.
+           Off S. Look Ma the way to Mountaintop is his own Bottom of #4. It
+           was welded on, then this test measured it against S. Look Ma's own
+           survey, found it was not S. Look Ma, and threw the whole weld away:
+           the 216 m gap he drew in green on lap 20. A piece he drew into the
+           next chair, or off the chair before, counts as on the run. */
+        if (nn2 && nn2.kind === 'lift' && tipBy[nn2.key])
+          tipBy[nn2.key].Bottom.forEach(function (t) { ROL.push(t.line); });
+        var pv2 = steps[k - 1];
+        if (pv2 && pv2.kind === 'lift' && tipBy[pv2.key])
+          tipBy[pv2.key].Top.forEach(function (t) { ROL.push(t.line); });
       })();
       var kept = st.lines.filter(function (l) {
         if (!l || l.length < 2) return false;
