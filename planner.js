@@ -492,6 +492,16 @@
     // THE TIER LIST. A niche line is not offered unless it was asked for by
     // name. This is what keeps WFO out of a normal day while leaving Sun Up
     // Catwalk as the way through.
+    /* RUNS HE HAS MARKED RED. He drew red over Columbine and green over Upper
+       Lion's Way on three separate laps. They reach the same place, so this
+       makes the one he marked green win whenever both are available. The list
+       is data, so a run comes off it the moment he says so. */
+    (function () {
+      var AV = D.avoidRuns || {};
+      runs.forEach(function (r) {
+        if (AV[r]) { cost += AV[r]; fired.push('marked red: ' + r); }
+      });
+    })();
     runs.forEach(function (r) {
       /* A STYLE IS A STANDING ASK. The niche penalty exists to keep WFO out of
          an ordinary day -- but on a TREE day WFO is the whole point. A run the
