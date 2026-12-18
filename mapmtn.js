@@ -11,7 +11,7 @@
 (function (root) {
   'use strict';
   var KEY = 'skope-mapbox-token';
-  var map = null, me = null, ready = false, marks = null;
+  var map = null, me = null, ready = false, marks = null, building = false;
   var lightFn = function () {};
   var showFn = function () {};
   var fromMap = false;
@@ -111,11 +111,17 @@
   }
 
   function build() {
-    var h = host(); if (!h || ready) return;
+    /* ONE MAP, NOT TWO. Opening the tab called this twice before the first
+       map had finished loading, so two maps were made on top of each other.
+       The one on top never got his lines or the lavender, and the second
+       tried to add the lines twice ("already a source with ID vail"). */
+    var h = host(); if (!h || ready || building) return;
     var tk = token();
     if (!tk) { say('No map key saved on this phone yet.'); return; }
+    building = true;
     loadGL(function (err) {
-      if (err || !root.mapboxgl) { say('Could not load the map library from api.mapbox.com.'); return; }
+      if (err || !root.mapboxgl) { building = false; say('Could not load the map library from api.mapbox.com.'); return; }
+      var old = document.getElementById('mtn-gl'); if (old) old.remove();
       var el = document.createElement('div');
       el.id = 'mtn-gl';
       /* touch-action:none so a drag on the map pans the map instead of
@@ -136,12 +142,14 @@
              memory for nothing. */
           preserveDrawingBuffer: !!root.__skdbg
         });
-      } catch (e) { el.remove(); say('The map would not start: ' + (e && e.message || e)); return; }
+      } catch (e) { el.remove(); building = false; say('The map would not start: ' + (e && e.message || e)); return; }
 
       root.__skmap = map;
       map.on('error', function (e) { if (root.__skdbg) (root.__skerr = root.__skerr || []).push(String(e && e.error && e.error.message || e)); });
 
+      var thisMap = map;
       map.on('load', function () {
+        if (map !== thisMap) return;
         ready = true;
         hidePlaceholder(true);
 
@@ -224,6 +232,7 @@
           })
           .then(function (gj) {
             say(null);
+            var had = map.getSource('vail'); if (had && typeof had.setData === 'function') { had.setData(gj); return; }
             map.addSource('vail', { type: 'geojson', data: gj });
 
             /* FRAME TO HIS ACTUAL DATA rather than a guessed centre, so the
