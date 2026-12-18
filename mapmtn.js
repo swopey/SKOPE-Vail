@@ -98,7 +98,10 @@
     if (!el) {
       el = document.createElement('div');
       el.id = 'mtn-say';
-      el.style.cssText = 'position:absolute;left:12px;right:12px;bottom:12px;' +
+      /* It sat at the bottom, behind the sheet and the tab bar, where he
+         only saw a dark edge and could never read what it said. Now it sits
+         at the top of the map, under VAIL. */
+      el.style.cssText = 'position:absolute;left:12px;right:12px;top:64px;' +
         'z-index:9;background:rgba(46,42,68,.93);color:#fff;border-radius:13px;' +
         'padding:11px 14px;font:700 11.5px/1.4 -apple-system,system-ui,sans-serif;' +
         'letter-spacing:.01em';
