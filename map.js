@@ -1,4 +1,4 @@
-/* SKOPE map B96 */
+/* SKOPE map B99c */
 /*
   THE LIVE MAP. Faces the way you are going, zoomed in, with the dot and the
   line ahead of you, the way a maps app does.
@@ -225,7 +225,7 @@
   /* THE PLAN, DRAWN. The route source was being created and then never given
      anything, so this screen was satellite and a dot and nothing else. The
      day's runs are pulled out of the map file by name and laid down in order. */
-  var BUILD = 'B96';          /* kept in step with line 1 by the build check */
+  var BUILD = 'B99c';          /* kept in step with line 1 by the build check */
   var CUTS = null;            /* the locked cut point for each transition */
   var RUNOUT = null;          /* the shared bottom line into a lift base */
   var LIFTEND = null;         /* which end of each lift is the base */
@@ -1912,6 +1912,63 @@
        decides the fan is now how many pieces occupy that stretch of ground,
        whatever step each belongs to. Same rule he set at the start: the more
        lines share a stretch, the thinner each one, so they all fit. */
+    /* B98: AND A RUN STOPS WHERE THE NEXT RUN STARTS.
+       Coming off Gitalong Road into Bear Tree the road ran 11 m PAST the
+       point where Bear Tree begins, so the join then doubled straight back
+       on itself: the road arriving on a heading of 336, the join leaving on
+       158, and Bear Tree setting off on 29. On the map that is a needle at
+       the handover, and he drew a line through it three times and said to
+       smooth where the two colours come together. Same rule as the one
+       below, which already stops a run overshooting a chair: a run stops
+       where the next one starts. Only a short overshoot is trimmed, never
+       the body of the run. */
+    var TRIMMED98 = {};
+    steps.forEach(function (st, i) {
+      var nx3 = steps[i + 1];
+      if (st.kind !== 'run' || !nx3 || nx3.kind !== 'run') return;
+      if (!st.lines || !st.lines.length || !nx3.lines || !nx3.lines.length) return;
+      if (!nx3.geo || !nx3.geo.length) return;
+      var li3 = st.lines.length - 1, l3 = st.lines[li3];
+      if (!l3 || l3.length < 3) return;
+      /* B99: THE HANDOVER GOES WHERE THE TWO LINES ACTUALLY TOUCH.
+         This looked for the point where THIS run comes closest to where the
+         next one was already drawn from, and the next one had itself been
+         started a few points in. Off Gitalong Road into Bear Tree that put
+         the handover 32 m past the place the two lines genuinely meet, so
+         the road ran on, stopped, and the next run set off back across it.
+         He drew his line down that corner over and over. The road and Bear
+         Tree pass within 0.4 m of each other; that is the handover. So the
+         closest point is measured against the next run's OWN line, and the
+         next run then starts from there rather than wherever it had been
+         cut to. */
+      var bi3 = -1, bj3 = -1, bp3 = -1, bd3 = Infinity, q3, pz, lz;
+      for (q3 = 0; q3 < l3.length; q3++) {
+        for (pz = 0; pz < nx3.geo.length; pz++) {
+          lz = nx3.geo[pz];
+          var nn3 = nearOn(lz, l3[q3]);
+          if (nn3.dist < bd3) { bd3 = nn3.dist; bi3 = q3; bp3 = pz; bj3 = nn3.i; }
+        }
+      }
+      if (bi3 < 0 || Math.sqrt(bd3) > 15) return;
+      if (bi3 >= l3.length - 1) return;           /* already ends there */
+      var over = 0;
+      for (q3 = bi3; q3 < l3.length - 1; q3++) over += Math.sqrt(d2(l3[q3], l3[q3 + 1]));
+      if (over > 60) return;                      /* not an overshoot, a real stretch */
+      st.lines[li3] = l3.slice(0, bi3 + 1);
+      TRIMMED98[st.lap + ':' + (i + 1)] = 1;
+      /* and bring the next run back to meet it, along its own points */
+      var nl3 = nx3.lines[0], src3 = nx3.geo[bp3];
+      if (nl3 && nl3.length > 1 && src3) {
+        var s0 = nearOn(src3, nl3[0]);
+        if (s0 && s0.i > bj3) {
+          var add3 = src3.slice(bj3, s0.i + 1);
+          if (add3.length && Math.sqrt(d2(add3[add3.length - 1], nl3[0])) < 25) {
+            nx3.lines[0] = add3.concat(nl3);
+          }
+        }
+      }
+    });
+
     /* B60: A RUN STOPS AT THE CHAIR, NOT PAST IT.
        Ramshorn's own line carries on 183 m beyond the bottom of Wildwood and
        the drawing followed it the whole way, so the route swept past the
@@ -2292,6 +2349,64 @@
         properties: {kind: 'run', col: stepColour(e.st.lap, laps, e.st.within),
                      off: 0, w: passWidth(), lap: e.st.lap, step: 0, nm: e.st.key, origin: 'tip', label: ''}});
     });
+    /* B98b: AND THE JOIN THAT THE TRIM LEFT BEHIND GOES WITH IT.
+       Trimming the overshoot above moves where the run ends, but the join
+       piece had already been worked out from the old end, so an 11 m stub
+       was left floating at the handover, pointing back the way the road
+       came. A join whose start no longer sits on its own step's line is a
+       leftover, and it goes. */
+    (function () {
+      var ownPts = {};
+      out.forEach(function (f) {
+        var p = f.properties;
+        if (!p || p.origin !== 'mainline' || p.step === undefined) return;
+        (ownPts[p.lap + ':' + p.step] = ownPts[p.lap + ':' + p.step] || [])
+          .push.apply(ownPts[p.lap + ':' + p.step], f.geometry.coordinates);
+      });
+      out = out.filter(function (f) {
+        var p = f.properties;
+        if (!p || p.origin !== 'bridge') return true;
+        if (!TRIMMED98[p.lap + ':' + p.step]) return true;   /* only where the trim moved the end */
+        var mine = ownPts[p.lap + ':' + p.step];
+        if (!mine || !mine.length) return true;
+        var a = f.geometry.coordinates[0], best = Infinity, q;
+        for (q = 0; q < mine.length; q++) {
+          var dd = d2(a, mine[q]);
+          if (dd < best) best = dd;
+        }
+        return Math.sqrt(best) <= 4;
+      });
+    })();
+
+    /* B99c: A RUN SITS ON ITS OWN LINE.
+       He painted green straight down the thin grey line under the route and
+       said use that one. That grey line IS Bear Tree; the route was drawn a
+       few metres to the west of it, because the stretch added at the
+       handover got eased and smoothed along with everything else and drifted
+       off. Smoothing is for corners the data does not have, not for moving a
+       run off the line it is. So after all the smoothing, the opening of
+       each run is put back on its own points wherever it has wandered only a
+       few metres - close enough that it is the same line, not a different
+       one. */
+    (function () {
+      out.forEach(function (f) {
+        var p = f.properties;
+        if (!p || p.kind !== 'run' || p.origin !== 'mainline' || !p.nm) return;
+        var geo = runsBy[p.nm];
+        if (!geo || !geo.length) return;
+        var l = f.geometry.coordinates, run = 0, q;
+        for (q = 0; q < l.length && run <= 90; q++) {
+          if (q) run += Math.sqrt(d2(l[q - 1], l[q]));
+          var bestOn = null, gz;
+          for (gz = 0; gz < geo.length; gz++) {
+            var on = nearOn(geo[gz], l[q]);
+            if (on && (!bestOn || on.dist < bestOn.dist)) bestOn = on;
+          }
+          if (bestOn && Math.sqrt(bestOn.dist) <= 8 && bestOn.pt) l[q] = bestOn.pt;
+        }
+      });
+    })();
+
     /* B67: AND THE JOINS GET SMOOTHED TOO.
        The easing ran on the runs themselves but not on the join lines the
        map draws between one step and the next, and those are where the hard
