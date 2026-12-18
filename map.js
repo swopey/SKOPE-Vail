@@ -1,4 +1,4 @@
-/* SKOPE map B99c */
+/* SKOPE map B101 */
 /*
   THE LIVE MAP. Faces the way you are going, zoomed in, with the dot and the
   line ahead of you, the way a maps app does.
@@ -225,7 +225,7 @@
   /* THE PLAN, DRAWN. The route source was being created and then never given
      anything, so this screen was satellite and a dot and nothing else. The
      day's runs are pulled out of the map file by name and laid down in order. */
-  var BUILD = 'B99c';          /* kept in step with line 1 by the build check */
+  var BUILD = 'B101';          /* kept in step with line 1 by the build check */
   var CUTS = null;            /* the locked cut point for each transition */
   var RUNOUT = null;          /* the shared bottom line into a lift base */
   var LIFTEND = null;         /* which end of each lift is the base */
@@ -622,15 +622,25 @@
               if (dd < best) best = dd;
             }
           }
-          if (best <= 18 * 18) hits.push({piece: ai, idx: i, pt: la[i]});
+          if (best <= 18 * 18) hits.push({piece: ai, idx: i, pt: la[i], d: best});
         }
       });
       /* runs of consecutive points are one crossing, not many */
       var out = [];
       hits.forEach(function (h) {
         var last = out[out.length - 1];
-        if (last && last.piece === h.piece && h.idx - last.idx <= 4) { last.idx = h.idx; return; }
-        out.push({piece: h.piece, idx: h.idx, pt: h.pt});
+        /* B100: THE CROSSING IS WHERE THEY MEET, NOT WHERE THEY FIRST COME
+           WITHIN 18 m. Every point inside 18 m is one crossing, and the point
+           kept for it was the FIRST of them, so a run that ends exactly on the
+           next one stopped 13 m short of it: The Meadows into Upper Lion's Way
+           at Mid-Vail, the little stub he put red through on the last lap. Of
+           the points that make one crossing, keep the closest. */
+        if (last && last.piece === h.piece && h.idx - last.idx <= 4) {
+          last.idx = h.idx;
+          if (h.d < last.d) { last.pt = h.pt; last.d = h.d; last.at = h.idx; }
+          return;
+        }
+        out.push({piece: h.piece, idx: h.idx, pt: h.pt, d: h.d, at: h.idx});
       });
       return out;
     }
@@ -648,6 +658,120 @@
         if (dd < bd) { bd = dd; best = c; }
       });
       return best || list[0];
+    }
+
+    /* B104: is a "<from> > <to>" piece his line OFF the thing this step
+       leaves from? "p4 > Ramshorn" belongs to lift p4, "Top of #19 > ..." to
+       lift 19, "Bottom of #3" ends at lift 3, "Lost Boy > Dealer's Choice" to
+       Lost Boy. */
+    var NUMOF = {};
+    LINES.features.forEach(function (f) {
+      var p = f.properties || {};
+      if (p.k === 'lift' && p.pod && p.num) NUMOF[p.pod] = p.num;
+    });
+    function ownPiece(name, sA, sB) {
+      var parts = String(name).split(' > '), from = parts[0];
+      var to = (parts[1] || '').split('|');
+      if (from === sA.key) return true;
+      /* or a piece INTO the run this step goes onto, which is how his
+         Columbine > Lodgepole Gulch line also carries Cub's Way's merge */
+      if (sB && to.indexOf(sB.key) >= 0) return true;
+      if (sA.kind === 'lift' && NUMOF[sA.key] && from === 'Top of ' + NUMOF[sA.key]) return true;
+      if (sB && sB.kind === 'lift' && NUMOF[sB.key] && from === 'Bottom of ' + NUMOF[sB.key]) return true;
+      return false;
+    }
+
+    /* B103: his general connectors - locked lines that are not tied to one
+       pair of runs (no ">" in the name) and are not a lift's own piece. */
+    var CONN = [];
+    LINES.features.forEach(function (f) {
+      var p = f.properties || {}, g = f.geometry;
+      if (!p.locked || p.k === 'lift' || !p.n || !g || g.type !== 'LineString') return;
+      if (/\s>\s/.test(p.n) || /^(Top|Bottom) of #/.test(p.n)) return;
+      CONN.push(g.coordinates);
+    });
+    function connExit(st, nx, entryPt) {
+      var best = null, bs = Infinity;
+      CONN.forEach(function (cl) {
+        var toNx = Infinity;
+        nx.geo.forEach(function (l) {
+          [cl[0], cl[cl.length - 1]].forEach(function (q) { toNx = Math.min(toNx, Math.sqrt(nearOn(l, q).dist)); });
+        });
+        if (toNx > 15) return;
+        st.geo.forEach(function (l) {
+          l.forEach(function (q) {
+            if (entryPt && Math.sqrt(d2(q, entryPt)) < 60) return;
+            var dq = Math.sqrt(nearOn(cl, q).dist);
+            if (dq > 15) return;
+            if (dq + toNx < bs) { bs = dq + toNx; best = q; }
+          });
+        });
+      });
+      return best;
+    }
+
+    /* B107: the shortest stretch of another RUN's own line that leaves the
+       run you are on (downhill of where you joined it) and reaches the next
+       run. Lift lines, his one-step pieces and lift Top/Bottom pieces are
+       not runs and are not used. */
+    function runVia(st, nx, entryPt, downDir) {
+      var best = null, bl = 250;
+      var sameName = {}; sameName[st.key] = 1; sameName[nx.key] = 1;
+      LINES.features.forEach(function (f) {
+        var p = f.properties || {}, g = f.geometry;
+        if (!g || g.type !== 'LineString' || p.k === 'lift' || p.nr) return;
+        var nm = p.n || p.nm || '';
+        if (sameName[nm] || /\s>\s/.test(nm) || /^(Top|Bottom) of #/.test(nm)) return;
+        var L = g.coordinates, jN = -1, dN = 30;
+        for (var j = 0; j < L.length; j++) {
+          nx.geo.forEach(function (l) { var dd = Math.sqrt(nearOn(l, L[j]).dist); if (dd < dN) { dN = dd; jN = j; } });
+        }
+        if (jN < 0) return;
+        for (var k = 0; k < L.length; k++) {
+          var hit = null;
+          st.geo.forEach(function (l, pc) {
+            var nn = nearOn(l, L[k]);
+            if (Math.sqrt(nn.dist) > 12) return;
+            if (entryPt) {
+              var dd = downDir(pc);
+              if (dd) {
+                var e = nearOn(l, entryPt);
+                if (Math.sqrt(e.dist) <= 30 && (dd > 0 ? nn.i < e.i - 1 : nn.i > e.i + 1)) return;
+              }
+            }
+            hit = nn.pt;
+          });
+          if (!hit) continue;
+          var len = 0, a = Math.min(k, jN), b = Math.max(k, jN);
+          for (var z = a + 1; z <= b; z++) len += Math.sqrt(d2(L[z - 1], L[z]));
+          if (len < 20) continue;
+          if (len < bl) {
+            var arr = null, ad = Infinity;
+            nx.geo.forEach(function (l) { var nn = nearOn(l, L[jN]); if (nn.dist < ad) { ad = nn.dist; arr = nn.pt; } });
+            var path = (k <= jN ? L.slice(k, jN + 1) : L.slice(jN, k + 1).reverse());
+            path = [hit].concat(path, [arr]);
+            bl = len; best = {exit: hit, arrive: arr, len: len, name: nm, path: path};
+          }
+        }
+      });
+      return best;
+    }
+
+    function ownConnExit(st, nx) {
+      if (st.kind !== 'run' || nx.kind !== 'run' || !st.geo || !st.geo.length) return null;
+      var want = st.key + ' > ' + nx.key, best = null, bd = 25;
+      LINES.features.forEach(function (f) {
+        var p = f.properties || {}, g = f.geometry;
+        if (!p.locked || (p.n !== want && p.nm !== want) || !g || g.type !== 'LineString') return;
+        var c = g.coordinates;
+        [c[0], c[c.length - 1]].forEach(function (e) {
+          st.geo.forEach(function (l) {
+            var nn = nearOn(l, e), dd = Math.sqrt(nn.dist);
+            if (dd < bd) { bd = dd; best = nn.pt; }
+          });
+        });
+      });
+      return best;
     }
 
     /* walk the day forward, cutting each run at its two crossings */
@@ -710,6 +834,39 @@
           if (offBy > 40) {
             var jn = junction(st.geo, nx.geo);
             if (jn && jn.dist <= 25) exitPt = jn.a.pos.pt;
+          }
+        }
+        /* B101: AND IT HAS TO SIT ON THE RUN YOU ARE LEAVING.
+           B79 only asked whether the cut lands on the run you are joining.
+           The cut for Upper Lion's Way onto Lodgepole Gulch sits on Lodgepole
+           Gulch but 125 m off Upper Lion's Way, so Upper Lion's Way was drawn
+           up its own line to the very top and Lodgepole Gulch only picked up
+           near the chair. He drew it red and green on the line beside it:
+           Lodgepole Gulch leaves Upper Lion's Way where the two lines meet,
+           and you ski its whole line from there. Same test the other way
+           round: a cut that misses the run you are on, with no connector of
+           his carrying the step, goes to where the two runs really touch. */
+        if (!hasConn && nx.kind === 'run' && st.kind === 'run' && st.geo && st.geo.length && nx.geo && nx.geo.length) {
+          var offFrom = Infinity;
+          st.geo.forEach(function (l) { offFrom = Math.min(offFrom, Math.sqrt(nearOn(l, exitPt).dist)); });
+          /* only where the next run actually BEGINS on this one: an end of
+             its own line sitting on the run you are leaving. Where nothing
+             like that exists (Cub's Way into Lodgepole Gulch, which goes by
+             his connector) the cut stands exactly as it was. */
+          if (offFrom > 40) {
+            var bestF = null, bdF = 25;
+            nx.geo.forEach(function (l, pc) {
+              /* its START: the high end, read off the heights on the line */
+              var zz = nx.z && nx.z[pc];
+              if (!zz || zz[0] == null || zz[1] == null || zz[0] === zz[1]) return;
+              [zz[0] > zz[1] ? l[0] : l[l.length - 1]].forEach(function (e) {
+                st.geo.forEach(function (h) {
+                  var nn = nearOn(h, e), dd = Math.sqrt(nn.dist);
+                  if (dd <= bdF) { bdF = dd; bestF = nn.pt; }
+                });
+              });
+            });
+            if (bestF) exitPt = bestF;
           }
         }
       } else if (nx && nx.kind === 'lift') {
@@ -780,10 +937,73 @@
             if (bestQ) exitPt = bestQ;
           }
         }
+      } else if (false && nx && ownConnExit(st, nx)) {
+        /* B108: HIS "<run> > <next run>" LINE SAYS WHERE YOU LEAVE.
+           With no cut stored, the exit came from where the two runs cross,
+           so Lodgepole ran on 60 m north past the start of his Lodgepole >
+           Columbine line and forked. Where he drew a line for exactly this
+           step, you leave the run where his line leaves it. */
+        exitPt = ownConnExit(st, nx);
       } else if (nx) {
         var cl = crossings(st.geo, nx.geo);
-        var c = pickCrossing(st.geo, cl, entryPt);
+        /* B102: YOU NEVER LEAVE A RUN UPHILL OF WHERE YOU JOINED IT.
+           Ledges (top) and Lodgepole both start up on Eagle's Nest Ridge, so
+           the only place the two lines touch is up there. Coming onto Ledges
+           (top) off Practice Parkway, half way down, the map aimed at that
+           touch and drew Ledges (top) 230 m back UP the hill. He put red
+           straight through it. Where the height of the piece is known, a
+           crossing behind you uphill is not a way off the run; with none in
+           front of you, you ski the run on down to its bottom end. */
+        var downDir = function (pc) {
+          var z = st.z && st.z[pc];
+          if (!z || z[0] == null || z[1] == null) return 0;
+          return z[0] > z[1] + 10 ? 1 : (z[1] > z[0] + 10 ? -1 : 0);
+        };
+        var behind = function (cc) {
+          if (!entryPt) return false;
+          var dd = downDir(cc.piece);
+          if (!dd) return false;
+          var e = nearOn(st.geo[cc.piece], entryPt);
+          if (Math.sqrt(e.dist) > 30) return false;
+          var ci = cc.at != null ? cc.at : cc.idx;
+          return dd > 0 ? ci < e.i - 1 : ci > e.i + 1;
+        };
+        var clDown = cl.filter(function (cc) { return !behind(cc); });
+        var allBehind = cl.length && !clDown.length;
+        var c = pickCrossing(st.geo, clDown, entryPt), via = null;
         if (c) exitPt = c.pt;
+        else if (connExit(st, nx, entryPt)) {
+          exitPt = connExit(st, nx, entryPt);
+        }
+        else if ((via = runVia(st, nx, entryPt, downDir))) {
+          /* B107: WHERE THE TWO RUNS DO NOT MEET BELOW YOU, THE RUN THAT
+             JOINS THEM DOES. Ledges (top) and Lodgepole only touch up on
+             Eagle's Nest Ridge. Off Practice Parkway the way across is
+             Practice Parkway's own loop, east from where it leaves Ledges
+             (top) to where it meets Lodgepole: his green on step 12. So leave
+             the run where the shortest real line to the next one leaves it,
+             and start the next run where that line arrives. The B99c answer
+             (Ledges drawn back up the hill) and the B100 one (Ledges run on
+             north to Columbine, then back across) were both red. */
+          exitPt = via.exit;
+          st._arrive = via.arrive;
+          st._viaPath = via.path;
+        }
+        else if (allBehind) {
+          var pe = cl[0].piece, lpe = st.geo[pe];
+          exitPt = downDir(pe) > 0 ? lpe[lpe.length - 1] : lpe[0];
+        }
+        else if (false) {
+          /* B103: TWO RUNS THAT NEVER TOUCH, JOINED BY A LINE HE DREW.
+             Ramshorn and Upper Lion's Way do not meet. His Cady's Cafe Cut
+             Over joins them, and it is the line every run from that side
+             uses to reach Upper Lion's Way. The map ran Ramshorn on past the
+             cut over to its own end at the foot of Mountaintop, then turned
+             back across to Upper Lion's Way: the L he put red over. You
+             leave the run where it meets the connector, and the connector
+             carries you the rest of the way. */
+          exitPt = connExit(st, nx, entryPt);
+        }
         else {
           /* THEY NEVER TOUCH. Trans Montane and Choker Cut Off come no closer
              than 134m in the map, and Bwana (top) never reaches Safari (mid),
@@ -820,6 +1040,29 @@
             if (ca) bst = ca;
           }
           exitPt = bst;
+        }
+      }
+
+      /* B102b: AND THE SAME FOR EVERY OTHER WAY THE EXIT GETS CHOSEN.
+         Ledges (top) and Lodgepole never quite touch, so the exit came from
+         the "nearest point" rule instead of a crossing, and the nearest point
+         is up at the top. Whatever chose it, an exit uphill of where you
+         joined a run is not where you leave it: ski on to its bottom end. A
+         cut he set is left exactly where he set it. */
+      if (exitPt && entryPt && nx && nx.kind === 'run' && st.z && !(CUTS && CUTS[ckey])) {
+        var pj = -1, pjd = 30;
+        st.geo.forEach(function (l, pc) {
+          var dd = Math.sqrt(nearOn(l, entryPt).dist);
+          if (dd <= pjd) { pjd = dd; pj = pc; }
+        });
+        var zj = pj >= 0 ? st.z[pj] : null;
+        if (zj && zj[0] != null && zj[1] != null && Math.abs(zj[0] - zj[1]) > 10) {
+          var lj = st.geo[pj], ej = nearOn(lj, entryPt), xj = nearOn(lj, exitPt);
+          if (Math.sqrt(xj.dist) <= 30) {
+            var dn = zj[0] > zj[1];
+            var back = dn ? (xj.i < ej.i - 1) : (xj.i > ej.i + 1);
+            if (back) exitPt = dn ? lj[lj.length - 1] : lj[0];
+          }
         }
       }
 
@@ -1007,8 +1250,25 @@
            hundreds long: Dealer's Choice 4 m of 706, Columbine 12 m of 678,
            Ruder's Run 15 m of 1300. Under a thirteenth of the line, and under
            60 m, is the line of sight between the two. */
-        if (wholeLen > 200 && trialLen < wholeLen * 0.075 && trialLen < 60) {
-          ePos = farEnd(whole, xPos);
+        if (wholeLen > 200 && trialLen < wholeLen * 0.075 && trialLen < 60 && !st._arrive && !(steps[i - 1] && steps[i - 1]._arrive)) {
+          /* B106: BUT NOT FROM THE TOP WHEN YOU JOINED IT AT THE BOTTOM.
+             Coming in at the far end means you skied the run from there.
+             Off Practice Parkway you join Ledges (top) near its BOTTOM, on
+             the cut he set, so entering at the far end drew it 230 m back up
+             to Eagle's Nest Ridge: the red at step 12. Where the heights say
+             the far end is the top and you joined on the line itself, the
+             sliver means the exit was wrong, not the entry: ski on down to
+             the bottom end, which is where his green went. */
+          var zE = st.z && st.z[eP], fe = farEnd(whole, xPos);
+          var onLine = entryPt && Math.sqrt(nearOn(whole, entryPt).dist) <= 30;
+          if (zE && zE[0] != null && zE[1] != null && Math.abs(zE[0] - zE[1]) > 10 && onLine) {
+            var hiStart = zE[0] > zE[1];
+            var feIsTop = hiStart ? (fe.i === 0 && fe.t === 0) : (fe.i === whole.length - 2);
+            if (feIsTop) {
+              xPos = hiStart ? {i: whole.length - 2, t: 1, pt: whole[whole.length - 1]} : {i: 0, t: 0, pt: whole[0]};
+              exitPt = xPos.pt;
+            } else ePos = fe;
+          } else ePos = fe;
         }
       }
 
@@ -1097,7 +1357,7 @@
 
       st.lines = st.lines.filter(function (l) { return l && l.length > 1; });
       if (!st.lines.length) st.lines = [st.geo[eP !== null ? eP : 0]];
-      carry = exitPt || carry;
+      carry = st._arrive || exitPt || carry;
     });
 
     /* THE PIECES HE NAMED HIMSELF: "Bottom of #11", "Top of #6".
@@ -1418,9 +1678,82 @@
         t1.Top.forEach(function (t) { tipExtra.push({line: t.line.slice(), st: st}); });
         bridged[i] = 1;
       }
+      /* B105: THE NEXT CHAIR'S BOTTOM PIECE ONLY IF IT STARTS WHERE YOU ARE.
+         Every "Bottom of #N" piece was hung on any lift-to-lift change onto N.
+         His Bottom of #4 is Ramshorn's way into Mountaintop, so stepping off
+         Gondola One onto #4 drew Ramshorn coming up from below: the red at
+         step 13. A bottom piece is used here only when one of its ends is at
+         the top of the lift you just got off. */
+      var off = st.top || null, usedB = false;
+      /* where you are standing: the top you got off, or the far end of his
+         Top-of piece if he drew one for this lift (off #6 that piece walks
+         you most of the way to #11 and his Bottom of #11 picks up from it) */
+      var here = off ? [off] : [];
+      if (t1 && t1.Top.length) t1.Top.forEach(function (t) { here.push(t.line[0], t.line[t.line.length - 1]); });
       if (t2 && t2.Bottom.length) {
-        t2.Bottom.forEach(function (t) { tipExtra.push({line: t.line.slice(), st: st}); });
-        bridged[i] = 1;
+        t2.Bottom.forEach(function (t) {
+          var l = t.line;
+          var fromHere = !here.length || here.some(function (h) {
+            return Math.min(Math.sqrt(d2(l[0], h)), Math.sqrt(d2(l[l.length - 1], h))) <= 40;
+          });
+          if (!fromHere) return;
+          tipExtra.push({line: l.slice(), st: st}); usedB = true;
+        });
+        if (usedB) bridged[i] = 1;
+      }
+      /* B105b: OTHERWISE WALK ACROSS ON THE LINES THAT ARE THERE.
+         Off Gondola One to Mountaintop he drew the walk on lines already in
+         the map: his own Bottom of #3 from the unload, then Overeasy to the
+         chair. So find one line, or two that touch, running from the top
+         you got off to the base you get on, no longer than the gap needs.
+         Where there is none, nothing is borrowed and B92 still holds. */
+      if (!usedB && !(t1 && t1.Top.length) && off && nx.base) {
+        var gap = Math.sqrt(d2(off, nx.base)), cap = gap * 1.6 + 40;
+        var A = [], B = [];
+        LINES.features.forEach(function (f) {
+          var pr = f.properties || {}, g = f.geometry;
+          if (!g || g.type !== 'LineString' || g.coordinates.length < 2 || pr.k === 'lift' || pr.nr) return;
+          if (/\s>\s/.test(pr.n || '')) return;
+          /* a lift's own Top-of / Bottom-of piece only if it sets off from
+             where you are: Bottom of #3 starts at the Gondola One unload and
+             is his walk from there; Bottom of #4 is Ramshorn's way in and is
+             not, so the last stretch is Overeasy, as he drew it */
+          if (/^(Top|Bottom) of #/.test(pr.n || '')) {
+            var cg = g.coordinates;
+            if (Math.min(Math.sqrt(d2(cg[0], off)), Math.sqrt(d2(cg[cg.length - 1], off))) > 40) return;
+          }
+          var l = g.coordinates, na = nearOn(l, off), nb = nearOn(l, nx.base);
+          if (Math.sqrt(na.dist) <= 30) A.push({l: l, pos: na, lk: !!pr.locked, d: Math.sqrt(na.dist)});
+          if (Math.sqrt(nb.dist) <= 30) B.push({l: l, pos: nb, lk: !!pr.locked, d: Math.sqrt(nb.dist)});
+        });
+        var walk = null, wbest = Infinity;
+        A.forEach(function (X) {
+          B.forEach(function (Y) {
+            var path = null;
+            if (X.l === Y.l) path = sliceLine(X.l, X.pos, Y.pos);
+            else {
+              var md = Infinity, mi = -1, k;
+              for (k = 0; k < X.l.length; k++) { var nn = nearOn(Y.l, X.l[k]); if (nn.dist < md) { md = nn.dist; mi = k; } }
+              if (mi < 0 || Math.sqrt(md) > 20) return;
+              var onY = nearOn(Y.l, X.l[mi]), onX = nearOn(X.l, onY.pt);
+              var c1 = sliceLine(X.l, X.pos, onX), c2 = sliceLine(Y.l, onY, Y.pos);
+              if (!c1 || !c2) return;
+              path = c1.concat(c2.slice(1));
+            }
+            if (!path || path.length < 2) return;
+            var L = 0, z;
+            for (z = 1; z < path.length; z++) L += Math.sqrt(d2(path[z - 1], path[z]));
+            if (L > cap) return;
+            var sc = X.d + Y.d + L * 0.05 - (X.lk ? 5 : 0) - (Y.lk ? 5 : 0);
+            if (sc < wbest) { wbest = sc; walk = path; }
+          });
+        });
+        if (walk) {
+          if (Math.sqrt(d2(walk[0], off)) > 1) walk.unshift(off);
+          if (Math.sqrt(d2(walk[walk.length - 1], nx.base)) > 1) walk.push(nx.base);
+          tipExtra.push({line: walk, st: st});
+          bridged[i] = 1;
+        }
       }
     });
 
@@ -1585,6 +1918,15 @@
          straight join was still being drawn beside them, so the right answer
          and the wrong answer appeared at the same time. */
       if (bridged[g]) continue;
+      /* B107: the run that joins the two (found when the exit was chosen)
+         is the join, on its own points. */
+      if (sA._viaPath && sA._viaPath.length > 1) {
+        out.push({type: 'Feature',
+          geometry: {type: 'LineString', coordinates: sA._viaPath.slice()},
+          properties: {kind: 'run', col: stepColour(sA.lap, laps, sA.within),
+                       off: 0, w: passWidth(), lap: sA.lap, step: g + 1, nm: sA.key, origin: 'bridge', label: ''}});
+        continue;
+      }
       /* YOU GET OFF A LIFT AT THE TOP AND GET ON AT THE BOTTOM.
          Picking the closest pair of ends was hooking the Golden Peak laps
          onto the BOTTOM of the T-bar, because a run finishing at the base
@@ -1677,6 +2019,17 @@
            the length rules do not apply to it. */
         var want = sA.key + ' > ' + sB.key;
         var mine = (pr.n === want || pr.nm === want);
+        /* B104: A LINE HE DREW FOR ONE STEP IS NOT A LINE FOR ANOTHER.
+           "p7 > Hunky Dory" is his line from the top of Game Creek onto Hunky
+           Dory. Being locked, it scored a thousand points better than any
+           real run, so getting off Wildwood onto Showboat borrowed it and ran
+           off south: the red he drew at step 15. Each of those lines belongs
+           to the lift or run it leaves from, so off anything else it is not
+           a candidate at all. Off the SAME lift it can still carry the
+           stretch it shares with this step, which is what starts Swingsville
+           (upper) right at the top of #4. His connectors without a ">" are
+           untouched. */
+        if (!mine && /\s>\s/.test(pr.n || '') && !ownPiece(pr.n, sA, sB)) return;
         var lim = mine ? 220 : ((sA.kind === 'lift' || sB.kind === 'lift') ? 80 : 55);
         if (da > lim || db > lim) return;
         var cut = sliceLine(l, na, nb);
@@ -1738,6 +2091,7 @@
           var dA = Math.sqrt(na2.dist), dB = Math.sqrt(nb2.dist);
           /* at a chair you walk the last few metres, so a terminal is allowed
              to be further from the nearest line than a point mid-run is */
+          if (/\s>\s/.test(pr.n || '') && !ownPiece(pr.n, sA, sB)) return;   /* B104 */
           if (dA <= (sA.kind === 'lift' ? 80 : 30)) nearA.push({l: l, pos: na2, pr: pr, d: dA});
           if (dB <= 80) nearB.push({l: l, pos: nb2, pr: pr, d: dB});
         });
@@ -2028,6 +2382,9 @@
        off the chair at Gopher Hill, is left exactly as it is. */
     steps.forEach(function (st, si) {
       if (st.kind !== 'run' || !st.lines || !st.lines.length || !st.geo || !st.geo.length) return;
+      /* B107: a run reached along another run's own line was entered where
+         that line arrives, which is the right end. Do not run it back. */
+      if (steps[si - 1] && steps[si - 1]._arrive) return;
       var drawn = 0, q, w;
       st.lines.forEach(function (l) {
         for (q = 0; l && q < l.length - 1; q++) drawn += Math.sqrt(d2(l[q], l[q + 1]));
