@@ -16,7 +16,7 @@
 */
 (function () {
   'use strict';
-  var C, P, PR, READY = false, LAST = null, LIVE = null, DATA = null, TRAILS = null, PENDING = null, ASKED = false, LUNCHMISS = null;
+  var C, P, PR, READY = false, LAST = null, LIVE = null, DATA = null, TRAILS = null, PENDING = null, ASKED = false, LUNCHMISS = null, PENDDL = null, DLASKED = false;
   var FEEDT0 = Date.now(), LIVEIN = false, TRAILSIN = false, TRAILRAW = null, TRAILWHY = null;
   var BUILDTAG = 'A14';
   function FEEDSIN() { return LIVEIN && TRAILSIN; }
@@ -421,6 +421,13 @@
        And whatever happens, the question is asked once: if the answer still
        cannot be read, the day gets built without a lunch stop rather than
        asking a third time. */
+    /* the answer to "ride down or ski it?" */
+    if (PENDDL) {
+      var skiIt = /\bski\b/i.test(text) && !/\b(down ?load|ride)\b/i.test(text);
+      text = PENDDL + (skiIt ? ', ski it all the way down' : ', ride down where it helps');
+      PENDDL = null;
+      DLASKED = true;
+    }
     if (PENDING) {
       var reply = text;
       if (!/\b(lunch|eat|food)\b/i.test(reply)) reply = 'lunch ' + reply;
@@ -528,6 +535,44 @@
             LUNCHMISS = 'I could not work ' + req0Venue(parsed) + ' into this day at all, ' +
               'so it has no lunch stop. Name another place and I will try again.';
           }
+        }
+      }
+      /* A BEGINNER IS ASKED BEFORE A RIDE DOWN IS PLANNED. His rule,
+         2026-12-18: nobody downloads for the sake of it, and a beginner has
+         to be asked and told the trade-off. So when a beginner's day would
+         ride a lift down that he never mentioned, build the same day skied
+         all the way too, and put both to him before showing either. #6 to
+         its mid station is not asked about: it gets you somewhere. */
+      if (plan && req.band <= 1 && !req.download && !DLASKED && DATA && DATA.pods) {
+        var dlRows = plan.rows.filter(function (r) {
+          return r.kind === 'lift' && r.pid !== 'p6dm' && (DATA.pods[r.pid] || {}).down;
+        });
+        if (dlRows.length) {
+          var noDl = {}; for (var k4 in req) noDl[k4] = req[k4];
+          noDl.download = {none: true};
+          var skiPlan = null;
+          try { skiPlan = P.build(noDl); } catch (e4) { skiPlan = null; }
+          var names = [];
+          dlRows.forEach(function (r) {
+            var nm = (DATA.pods[r.pid] || {}).name || r.pid;
+            if (names.indexOf(nm) < 0) names.push(nm);
+          });
+          var hm = function (m) { return C.hhmm ? C.hhmm(m) : String(m); };
+          var msg = 'One thing first. At your level, getting down from parts of this day means long, flat cat tracks that are often crowded and icy. ' +
+            'Riding ' + names.join(' and ') + ' down instead is quicker and easier on your legs. ';
+          if (skiPlan) {
+            msg += 'Riding down: you finish at ' + hm(plan.finish) + ' with ' + Math.round(plan.rise).toLocaleString() + ' ft. ' +
+              'Skiing it all the way: you finish at ' + hm(skiPlan.finish) + ' with ' + Math.round(skiPlan.rise).toLocaleString() + ' ft, with more time on the flats. ';
+          } else {
+            msg += 'Skiing every way out instead, I could not fit this day in at a beginner pace, so it would need the ride down or a shorter plan. ';
+          }
+          msg += 'Do you want to ride down, or ski it?';
+          PENDDL = text;
+          var w5 = document.getElementById('daywait');
+          if (w5) w5.remove();
+          var ans5 = document.getElementById('dayans');
+          if (ans5) { ans5.textContent = msg; reveal('dayans'); }
+          return;
         }
       }
       LAST = {req: req, parsed: parsed, plan: plan};

@@ -208,16 +208,25 @@
     /* DOWNLOADING IS HIS CALL, NOT THE PLANNER'S. People do not ride a lift
        down for the sake of it, so SKOPE only plans one when the day says so:
        "download at the end", "download for lunch", or just "download". */
-    var dlm = t.match(/\b(down ?load(?:ing)?|ride (?:it |the [a-z#0-9 ]{2,20} )?down|take (?:the )?(?:gondola|lift) down)\b/);
+    /* and the other answer: he would rather ski it */
+    if (/\b(no download|don'?t download|do not download|ski it( all the way)?( down)?|ski (all the way )?down)\b/.test(t)) {
+      req.download = {none: true};
+    }
+    /* "ride down where it helps": the answer to the beginner question, the
+       day exactly as it was offered, downloads only where the way out is a
+       long flat slog */
+    if (!req.download && /\bride down where it helps\b/.test(t)) req.download = {ok: true};
+    var dlm = req.download ? null : t.match(/\b(down ?load(?:ing)?|ride (?:it |the [a-z#0-9 ]{2,20} )?down|take (?:the )?(?:gondola|lift) down)\b/);
     if (dlm) {
       /* only the clause the word is in: "lunch at Mid-Vail at noon, download
          at the end" is a download at the end, not one for lunch */
       var cs = Math.max(t.lastIndexOf(',', dlm.index), t.lastIndexOf('.', dlm.index), t.lastIndexOf(';', dlm.index)) + 1;
       var ceA = [',', '.', ';'].map(function (ch) { var i = t.indexOf(ch, dlm.index); return i < 0 ? t.length : i; });
       var around = t.slice(cs, Math.min.apply(null, ceA));
-      var dl = {any: false, end: /\b(end|finish|home|last|done|out|back down|close)\b/.test(around),
+      var dl = {any: false, end: /\b(end|finish|home|last|done|back down|close)\b/.test(around),
                 lunch: /\blunch\b/.test(around)};
-      if (!dl.end && !dl.lunch) dl.any = true;
+      /* just "download": ride down where it helps, not everywhere */
+      if (!dl.end && !dl.lunch) dl.ok = true;
       req.download = dl;
     }
 

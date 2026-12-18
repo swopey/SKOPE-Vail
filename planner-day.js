@@ -47,6 +47,8 @@
     /* a true beginner keeps his September pattern (download rather than
        scrape a long flat cat track) until he says otherwise: without it no
        beginner day can be built at all */
+    if (M._dl && M._dl.none) return false;
+    if (M._dl && M._dl.ok) return true;
     if (M.band <= 1) return true;
     return dlWanted(M);
   }
@@ -819,6 +821,33 @@
     done.slice(0, 6).forEach(function (S) {
       if (pins.lunch && !S.lunchDone) return;
       var rws = S.rows.slice(), c = S.clock, rise = S.rise, node = S.node;
+      /* ASKED TO END ON A RIDE DOWN, BUT THE DAY ALREADY ENDS LOW. The sweep
+         fills the day right up to the finish and leaves him near the bottom,
+         after the lifts back up to Mid-Vail have stopped. Step back through
+         the afternoon to the latest chair he could still take toward the
+         ride down, cut the day there, and let the stretch below fill the
+         time that is left. Never back into lunch. */
+      if (M._dl && (M._dl.end || M._dl.any)) {
+        var hk = homeTrip(node, c);
+        if (!hk || !hk.bn) {
+          for (var bi = rws.length - 1; bi > 0; bi--) {
+            var rr = rws[bi];
+            if (rr.kind !== 'lift' || !rr.pid) continue;
+            if (S.lunchAt !== null && S.lunchAt !== undefined && rr.at <= S.lunchAt) break;
+            var bns = Object.keys(M.board).filter(function (n2) { return (M.board[n2] || []).indexOf(rr.pid) >= 0; });
+            var hit = null;
+            for (var bj = 0; bj < bns.length && !hit; bj++) {
+              var hh = homeTrip(bns[bj], rr.at);
+              if (hh && hh.bn) hit = bns[bj];
+            }
+            if (hit) {
+              rws = rws.slice(0, bi); c = rr.at; node = hit;
+              rise = rws.reduce(function (a, x) { return a + ((x.kind === 'lift' && x.rise) ? x.rise : 0); }, 0);
+              break;
+            }
+          }
+        }
+      }
       // USE THE WHOLE DAY. He skis first chair to last chair (USER-07), so a
       // sweep that runs out of lifts at half twelve is not the day he asked for.
       if (req.finishBy) {
@@ -836,6 +865,25 @@
           if (!home0) break;
           var budget = mins(req.finishBy) - home0.minutes;
           if (budget <= c + 1) break;
+          if (home0.bn) {
+            /* ENDING ON A RIDE DOWN (Gondola One from Mid-Vail, Eagle Bahn
+               from Eagle's Nest...). Laps that end low on the mountain after
+               the lifts up have closed leave no way back to the gondola, so
+               try the full stretch first and, if it strands him, ten minutes
+               less, and keep the longest one that still gets him to the ride
+               down before it stops. Nothing more is given up than that. */
+            var okT = null;
+            for (var cut = 0; cut <= 120 && !okT; cut += 10) {
+              var trial = rws.slice();
+              var stT = stretch(M, node, c, budget - cut, seenPaths(trial), trial, 0);
+              if (!stT || stT.clock <= c + 1) break;
+              var h1 = homeTrip(stT.node, stT.clock);
+              if (h1 && h1.bn && stT.clock + h1.minutes <= mins(req.finishBy)) okT = {st: stT, rows: trial};
+            }
+            if (!okT) break;
+            rws = okT.rows; c = okT.st.clock; rise += okT.st.rise; node = okT.st.node;
+            continue;
+          }
           var st2 = stretch(M, node, c, budget, seenPaths(rws), rws, 0);
           if (!st2 || st2.clock <= c + 1) break;
           c = st2.clock; rise += st2.rise; node = st2.node;
