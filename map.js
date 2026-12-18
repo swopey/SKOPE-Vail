@@ -1,4 +1,4 @@
-/* SKOPE map B93 */
+/* SKOPE map B94 */
 /*
   THE LIVE MAP. Faces the way you are going, zoomed in, with the dot and the
   line ahead of you, the way a maps app does.
@@ -225,7 +225,7 @@
   /* THE PLAN, DRAWN. The route source was being created and then never given
      anything, so this screen was satellite and a dot and nothing else. The
      day's runs are pulled out of the map file by name and laid down in order. */
-  var BUILD = 'B93';          /* kept in step with line 1 by the build check */
+  var BUILD = 'B94';          /* kept in step with line 1 by the build check */
   var CUTS = null;            /* the locked cut point for each transition */
   var RUNOUT = null;          /* the shared bottom line into a lift base */
   var LIFTEND = null;         /* which end of each lift is the base */
@@ -687,7 +687,24 @@
            number, and the two lines themselves say where they touch. Only a
            run-to-run cut is moved, only when it misses by more than 40 m,
            and only onto a junction the two lines genuinely share. */
-        if (nx.kind === 'run' && st.kind === 'run' && nx.geo && nx.geo.length) {
+        /* B94: UNLESS A DRAWN CONNECTOR CARRIES THIS TRANSITION.
+           B79 below treats a cut that misses the run it names as a wrong
+           number. That is right when nothing joins the two. It is wrong when
+           the join is a connector: the cut for Lost Boy onto Dealer's Choice
+           sits 185 m from Dealer's Choice because it sits at the top of the
+           connector, which is the whole point. B79 was throwing it away and
+           using the far end of the run instead, which is why Lost Boy kept
+           running west past the turn. A locked "<from> > <to>" piece means
+           the transition is already decided, so the cut stands. */
+        var hasConn = false;
+        if (nx && LINES && LINES.features) {
+          var cname = st.key + ' > ' + nx.key;
+          for (var cz = 0; cz < LINES.features.length; cz++) {
+            var cpr = LINES.features[cz].properties || {};
+            if (cpr.n === cname && cpr.locked) { hasConn = true; break; }
+          }
+        }
+        if (!hasConn && nx.kind === 'run' && st.kind === 'run' && nx.geo && nx.geo.length) {
           var offBy = Infinity;
           nx.geo.forEach(function (l) { offBy = Math.min(offBy, Math.sqrt(nearOn(l, exitPt).dist)); });
           if (offBy > 40) {
