@@ -1,4 +1,4 @@
-/* SKOPE map B94 */
+/* SKOPE map B96 */
 /*
   THE LIVE MAP. Faces the way you are going, zoomed in, with the dot and the
   line ahead of you, the way a maps app does.
@@ -225,7 +225,7 @@
   /* THE PLAN, DRAWN. The route source was being created and then never given
      anything, so this screen was satellite and a dot and nothing else. The
      day's runs are pulled out of the map file by name and laid down in order. */
-  var BUILD = 'B94';          /* kept in step with line 1 by the build check */
+  var BUILD = 'B96';          /* kept in step with line 1 by the build check */
   var CUTS = null;            /* the locked cut point for each transition */
   var RUNOUT = null;          /* the shared bottom line into a lift base */
   var LIFTEND = null;         /* which end of each lift is the base */
@@ -2027,7 +2027,21 @@
               var la = 0, lb = 0, q2;
               for (q2 = 0; q2 < A.length - 1; q2++) la += Math.sqrt(d2(A[q2], A[q2 + 1]));
               for (q2 = 0; q2 < B.length - 1; q2++) lb += Math.sqrt(d2(B[q2], B[q2 + 1]));
-              if (farApart > la + lb - 40) continue;   /* a genuine chain */
+              /* B95: A CHAIN IS ALLOWED TO BEND.
+                 This compared the straight line between the two far ends
+                 against the two lengths added up, with 40 m of slack. Any
+                 chain that curves by more than 40 m therefore read as a
+                 fork. Off Showboat the run and the shared bottom line into
+                 Game Creek bend round by 58 m, so the real Showboat was
+                 thrown away and the step fell back to the whole run,
+                 drawing 644 m of it running the wrong way east. What a
+                 fork actually looks like is a piece that doubles back:
+                 then the pair reaches no further than its longer arm. So
+                 that is the test. A chain reaches further than either
+                 piece on its own, and covers at least half of their
+                 combined length as the crow flies. */
+              if (farApart > Math.max(la, lb) &&
+                  farApart > (la + lb) * 0.5) continue;   /* a genuine chain */
             }
             /* a fork: keep whichever arm gets nearer the next step */
             var da = Math.sqrt(d2(ea[1 - si2], aim)), db = Math.sqrt(d2(eb[1 - sj2], aim));
@@ -2049,6 +2063,14 @@
        geometry. Anything that wanders off it is not that run. */
     steps.forEach(function (st) {
       if (st.kind !== 'run' || !st.lines || !st.lines.length || !st.geo || !st.geo.length) return;
+      var ROL = [];
+      (function () {
+        var k, nn2;
+        for (k = 0; k < steps.length; k++) if (steps[k] === st) break;
+        nn2 = steps[k + 1];
+        if (nn2 && nn2.kind === 'lift' && RUNOUT && RUNOUT[nn2.key] && RUNOUT[nn2.key].line)
+          ROL.push(RUNOUT[nn2.key].line);
+      })();
       var kept = st.lines.filter(function (l) {
         if (!l || l.length < 2) return false;
         var on = 0, tot = 0, q, w;
@@ -2057,6 +2079,21 @@
           for (w = 0; w < st.geo.length; w++) {
             var nn = Math.sqrt(nearOn(st.geo[w], l[q]).dist);
             if (nn < bd2) bd2 = nn;
+          }
+          /* B96: THE SHARED BOTTOM PIECE IS NOT THE RUN'S OWN LINE.
+             Above Game Creek Express nine runs funnel into one point and
+             everyone skis the same stretch in, which carries Game Trail's
+             name. That stretch is deliberately borrowed, so measured
+             against Showboat's own geometry it fails this test every time
+             and was being deleted on every run that uses it. Then nothing
+             was left and the step fell back to the whole run. A point that
+             sits on the shared line into the next lift counts as on the
+             run, because he ruled that stretch part of the run. */
+          if (bd2 > 30 && ROL && ROL.length) {
+            for (w = 0; w < ROL.length; w++) {
+              var rr = Math.sqrt(nearOn(ROL[w], l[q]).dist);
+              if (rr < bd2) bd2 = rr;
+            }
           }
           tot++; if (bd2 <= 30) on++;
         }
