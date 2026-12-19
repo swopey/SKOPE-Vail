@@ -1,4 +1,4 @@
-/* SKOPE map B122 */
+/* SKOPE map B123 */
 /*
   THE LIVE MAP. Faces the way you are going, zoomed in, with the dot and the
   line ahead of you, the way a maps app does.
@@ -238,7 +238,7 @@
   /* THE PLAN, DRAWN. The route source was being created and then never given
      anything, so this screen was satellite and a dot and nothing else. The
      day's runs are pulled out of the map file by name and laid down in order. */
-  var BUILD = "B122";          /* kept in step with line 1 by the build check */
+  var BUILD = "B123";          /* kept in step with line 1 by the build check */
   var CUTS = null;            /* the locked cut point for each transition */
   var RUNOUT = null;          /* the shared bottom line into a lift base */
   var LIFTEND = null;         /* which end of each lift is the base */
@@ -2246,6 +2246,10 @@
            Boy, they land within 5 m. So one of his lines drawn for another
            step only counts if it actually reaches the run, within 25 m. */
         if (!mine && /\s>\s/.test(pr.n || '') && db > 25) return;
+        /* B122: a line under a chair is a run of its own and never filler
+           between two other steps (it was carrying the end of Poppyfields
+           into Orient once Chair 21 Line was drawn) */
+        if (/^(Chair|Carpet) \d+ Line/.test(pr.n || '') && pr.n !== sA.key && pr.n !== sB.key) return;
         /* B122: his walk off one chair (Bottom of #3, from the Gondola One
            unload) joins only a step that is coming off that chair */
         if (/^Bottom of #/.test(pr.n || '') && walkOff(l) && !(sA.kind === 'lift' && sA.key === walkOff(l)) &&

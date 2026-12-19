@@ -213,6 +213,8 @@
             pm0 = pc.minutes + Math.max(0, L.runs.length - 1) * D().ops.buffer.stop * M.stopScale();
             lw0 = lean ? pm0 * 2.5 * (1 - M.wantedShare(L.runs)) : 0;
             av0 = (M._avoid && L.runs.some(function (x) { return M._avoid[x]; })) ? 60 : 0;
+            /* never the default way across: a lift line has to save real time */
+            if (cappedLiftLine(L.runs, M)) av0 += 15;
           }
           ec = L.__ec = {M: M, ok: okc, pm: pm0, lw: lw0, av: av0};
         }
@@ -446,6 +448,28 @@
     };
   }
 
+  /* LIFT LINES. His rule (2026-12-19): skiing under a chair is a real run
+     and stays on the mountain, but it is not something to steer people into.
+     The ones that are just part of how a run is skied are free: Chair 11
+     Line off N. or S. Rim, Chair 10 Line after Highline, Pete's line (39) on a
+     powder day, and the green Chair 15 Line on Little Eagle. Every other
+     lift line is a CAPPED one: at most two descents a day carry one (four on
+     a powder day, no limit when he names it), and it is never the default
+     way across the mountain. */
+  function cappedLiftLine(runs, M) {
+    for (var i = 0; i < runs.length; i++) {
+      var r = runs[i], m = /^(?:Chair|Carpet) (\d+) Line/.exec(r);
+      if (!m) continue;
+      var prev = runs[i - 1] || '';
+      if (m[1] === '11' && /^(N\.|S\.) Rim$/.test(prev)) continue;
+      if (m[1] === '10' && /^Highline/.test(prev)) continue;
+      if (m[1] === '39' && M && M._powder) continue;
+      if (m[1] === '15') continue;
+      if (M && M._fav && M._fav[r]) continue;
+      return true;
+    }
+    return false;
+  }
   function lapOptions(M, node, t, used, cap, relax) {
     var L1 = D().ops.lap_tier['1'], L2 = D().ops.lap_tier['2'], out = [];
     (M.board[node] || []).forEach(function (pid) {
@@ -456,6 +480,12 @@
       M.lapLines(top, node).forEach(function (back) {
         if (M._avoid && back.runs.some(function (x) { return M._avoid[x]; })) return;
         if (!relax && (used[back.sig] || 0) >= (M._cap || 3)) return;
+        /* lift lines: two a day at most, see cappedLiftLine */
+        if (!relax && cappedLiftLine(back.runs, M)) {
+          var lim = M._powder ? 4 : 2, n0 = 0;
+          for (var sg in used) if (cappedLiftLine(sg.split('>'), M)) n0 += used[sg];
+          if (n0 >= lim) return;
+        }
         var r = M.ride(pid, t);
         out.push({pid: pid, minutes: (r.top - t) + back.minutes, rise: r.rise,
                   runs: back.runs, sig: back.sig, queue: r.queue, tier: tier,
