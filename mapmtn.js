@@ -146,7 +146,25 @@
        tried to add the lines twice ("already a source with ID vail"). */
     var h = host(); if (!h || ready || building) return;
     var tk = token();
-    if (!tk) { askKey(h); return; }
+    if (!tk) {
+      /* FIRST ASK CLOUDFLARE. The key is kept in the site's settings there,
+         so a phone that lost it gets it back on its own. The box below is
+         only the fallback if that is not set up. */
+      if (!build._asked) {
+        build._asked = true;
+        building = true;
+        fetch('/token', { cache: 'no-store' }).then(function (r) { return r.ok ? r.text() : ''; })
+          .catch(function () { return ''; })
+          .then(function (t) {
+            building = false;
+            t = (t || '').trim();
+            if (/^pk\./.test(t)) { try { localStorage.setItem(KEY, t); } catch (e) {} build(); }
+            else askKey(h);
+          });
+        return;
+      }
+      askKey(h); return;
+    }
     var ask = document.getElementById('mtn-key'); if (ask) ask.remove();
     building = true;
     loadGL(function (err) {

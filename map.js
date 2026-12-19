@@ -92,7 +92,20 @@
     try { tok = localStorage.getItem('skope-mapbox-token'); } catch (e) {}
     var q = new URLSearchParams(location.search).get('token');
     if (q) tok = q;
-    if (!tok) { document.getElementById('skm-tok').style.display = 'grid'; return; }
+    if (!tok) {
+      /* B119: get the key back from Cloudflare before asking for it */
+      fetch('/token', { cache: 'no-store' }).then(function (r) { return r.ok ? r.text() : ''; })
+        .catch(function () { return ''; })
+        .then(function (t) {
+          t = (t || '').trim();
+          if (/^pk\./.test(t)) {
+            try { localStorage.setItem('skope-mapbox-token', t); } catch (e) {}
+            document.getElementById('skm-tok').style.display = 'none';
+            boot(t);
+          } else document.getElementById('skm-tok').style.display = 'grid';
+        });
+      return;
+    }
     document.getElementById('skm-tok').style.display = 'none';
     boot(tok);
   }
