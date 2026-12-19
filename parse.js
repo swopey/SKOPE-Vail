@@ -1,4 +1,4 @@
-/* SKOPE parse R3 - reads "download" - 2026-12-18 */
+/* SKOPE parse R4 - reads half days and start/end times like "12 to 4" and "to close" - 2026-12-18 */
 /*
   WHAT HE TYPED, TURNED INTO A REQUEST.
 
@@ -149,7 +149,8 @@
     if (endM) BASES.forEach(function (b) { if (b[0].test(endM[4])) req.finish = b[1]; });
 
     // the clock
-    var st = t.match(/\b(first chair|start(ing)?|from)\b[^.]{0,20}?\b(\d{1,2}[:.]?\d{0,2}\s*(am|pm)?)/);
+    var st = t.match(/\b(first chair|start(?:ing)?|from|begin(?:ning)?)\b[^.]{0,20}?\b(\d{1,2}[:.]?\d{0,2}\s*(am|pm)?|noon)/);
+    if (st) st = [st[0], st[1], null, st[2]];
     if (st) req.startTime = clock(st[3]);
     if (/\bfirst chair\b/.test(t) && !req.startTime)
       req.startTime = opt.season === 'early' ? '09:00' : '08:30';
@@ -167,9 +168,39 @@
        that a bare "12 to 1" cannot be mistaken for a day. */
     var RANGE = /\b(\d{1,2}(?::\d{2})?\s*(?:am|pm)?)\s*(?:to|til|till|until|through|thru|-|\u2013|\u2014)\s*(\d{1,2}(?::\d{2})?\s*(?:am|pm)?)\b/;
     var rng = t.match(RANGE);
-    if (rng && /am|pm|:/.test(rng[0])) {
+    /* "from 12 to 4" and "between 9 and 12" are times too, with no am/pm,
+       as long as it is not the run called 12 to 1 Connector */
+    var rng2 = t.match(/\b(?:from|between|ski(?:ing)?)\s+(\d{1,2}(?::\d{2})?\s*(?:am|pm)?)\s*(?:to|til|till|until|and|-|\u2013)\s*(\d{1,2}(?::\d{2})?\s*(?:am|pm)?)\b(?!\s*connector)/);
+    if (rng && /am|pm|:/.test(rng[0]) && !/connector/.test(t.slice(t.indexOf(rng[0]) + rng[0].length, t.indexOf(rng[0]) + rng[0].length + 12))) {
       if (!req.startTime) req.startTime = clock(rng[1]);
       if (!req.finishBy) req.finishBy = clock(rng[2]);
+    } else if (rng2) {
+      if (!req.startTime) req.startTime = clock(rng2[1]);
+      if (!req.finishBy) req.finishBy = clock(rng2[2]);
+    }
+    /* "to close", "until last chair": the lifts' closing time */
+    if (!req.finishBy && /\b(?:to|til|till|until|through)\s+(?:close|closing|last chair|the end of the day)\b/.test(t))
+      req.finishBy = '15:30';
+
+    /* HALF DAY MEANS HALF A DAY. "Half day" was not read at all, so every
+       half day came back as a full one. Morning unless he says afternoon
+       (or starts after 11:30), three and a half hours, and any time he did
+       give wins: a start sets the end, an end sets the start. */
+    var half = /\bhalf[- ]?day\b|\b(?:only|just)\s+(?:have|got)?\s*(?:the\s+)?(?:morning|afternoon)\b|\b(?:morning|afternoon)\s+only\b/.test(t);
+    if (half) {
+      req.halfDay = true;
+      var H = 210;
+      function m2c(m) { m = Math.max(0, Math.min(23 * 60, Math.round(m))); return ('0' + Math.floor(m / 60)).slice(-2) + ':' + ('0' + (m % 60)).slice(-2); }
+      function c2m(c) { var a = c.split(':'); return +a[0] * 60 + (+a[1]); }
+      var pmHalf = /\bafternoon\b|\bpm\b half/.test(t) || (req.startTime && c2m(req.startTime) >= 690);
+      if (req.startTime && !req.finishBy) req.finishBy = m2c(Math.min(c2m(req.startTime) + H, 930));
+      else if (req.finishBy && !req.startTime) req.startTime = m2c(c2m(req.finishBy) - H);
+      else if (!req.startTime && !req.finishBy) {
+        if (pmHalf) { req.startTime = '12:00'; req.finishBy = '15:30'; }
+        else { req.startTime = opt.season === 'early' ? '09:00' : '08:30'; req.finishBy = '12:30'; }
+      }
+      /* no lunch question on a half day unless he brings lunch up */
+      if (!/\b(lunch|eat|food)\b/.test(t)) req.noLunch = true;
     }
 
     // lunch: the venue, then the time nearest the word
