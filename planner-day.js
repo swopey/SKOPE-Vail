@@ -97,8 +97,25 @@
     return out;
   }
 
+  /* SPEED: the same trip at the same minute is asked for over and over while
+     the day is being built (every ordering tries it again). The answer can
+     not change, so it is worked out once and remembered for this build. */
   function travel(M, from, to, t, avoid, prefer, preferAt) {
     if (from === to) return {minutes: 0, moves: []};
+    var tc = M.__tc || (M.__tc = {});
+    var tk0 = [from, to, t, avoid ? Object.keys(avoid).sort().join('~') : '',
+               prefer ? prefer.join(',') : '', preferAt || '', M._purpose || '',
+               M._dl ? JSON.stringify(M._dl) : '', M._noLift || '', M.band].join('\u00a7');
+    if (tk0 in tc) {
+      var hit = tc[tk0];
+      M._forced = hit.f;
+      return hit.r ? JSON.parse(hit.r) : hit.r;
+    }
+    var res = travel0(M, from, to, t, avoid, prefer, preferAt);
+    tc[tk0] = {f: M._forced, r: res ? JSON.stringify(res) : res};
+    return res;
+  }
+  function travel0(M, from, to, t, avoid, prefer, preferAt) {
     var skiHome = null;
     var h = M.hop(from, to, [], avoid);
     M._forced = !h || !ceil(M, h.runs);
@@ -148,8 +165,10 @@
       return (found.minutes <= skiHome.minutes * 0.8) ? found : skiHome;
     }
     while (pq.length && guard++ < 4000) {
-      pq.sort(function (a, b) { return a.c - b.c; });
-      var cur = pq.shift();
+      /* take the cheapest without re-sorting the whole queue every time */
+      var mi = 0;
+      for (var qi = 1; qi < pq.length; qi++) if (pq[qi].c < pq[mi].c) mi = qi;
+      var cur = pq[mi]; pq.splice(mi, 1);
       if (cur.at === to && (!needDown || cur.dn)) return acceptable({minutes: cur.c, moves: cur.moves});
       var ck = K(cur.at, cur.dn);
       if (cur.c > (best[ck] === undefined ? Infinity : best[ck]) + 1e-9) continue;

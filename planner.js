@@ -400,8 +400,10 @@
     var legs = this.legCap(), self = this;
     var out = [], seen = {}, pq = [{c: 0, nodes: [from], runs: []}];
     while (pq.length && out.length < limit) {
-      pq.sort(function (a, b) { return a.c - b.c; });
-      var cur = pq.shift(), here = cur.nodes[cur.nodes.length - 1];
+      var mi = 0;
+      for (var qi = 1; qi < pq.length; qi++) if (pq[qi].c < pq[mi].c) mi = qi;
+      var cur = pq[mi]; pq.splice(mi, 1);
+      var here = cur.nodes[cur.nodes.length - 1];
       if (here === to && cur.nodes.length > 1) { out.push({minutes: cur.c, nodes: cur.nodes, runs: cur.runs}); continue; }
       var k = here + '|' + cur.nodes.length;
       if (k in seen && cur.c > seen[k]) continue;
