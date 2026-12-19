@@ -1,4 +1,4 @@
-/* SKOPE bridge A16 - asks a beginner about the end of the day before building - 2026-12-18 */
+/* SKOPE bridge A17 - asks about lunch and breaks on every day, shows breaks, says when lunch had to move - 2026-12-18 */
 /*
   THE BRIDGE. His built screen on the outside, the real planner underneath.
 
@@ -18,7 +18,7 @@
   'use strict';
   var C, P, PR, READY = false, LAST = null, LIVE = null, DATA = null, TRAILS = null, PENDING = null, ASKED = false, LUNCHMISS = null, PENDDL = null, DLASKED = false;
   var FEEDT0 = Date.now(), LIVEIN = false, TRAILSIN = false, TRAILRAW = null, TRAILWHY = null;
-  var BUILDTAG = 'A16';
+  var BUILDTAG = 'A17';
   function FEEDSIN() { return LIVEIN && TRAILSIN; }
 
   var SYM = {e: '●', m: '■', b: '◆', x: '◆◆'};
@@ -122,7 +122,7 @@
         out[prev] = rows.join('') + out[prev];
       } else if (r.kind === 'lunch') {
         out.push('<div class="lap"><div class="plate lunch">' +
-          esc(r.venue.toUpperCase()) + ' <span>' + C.hhmm(r.at) + '</span></div></div>');
+          (r.stop === 'break' ? 'BREAK AT ' : '') + esc(r.venue.toUpperCase()) + ' <span>' + C.hhmm(r.at) + '</span></div></div>');
       }
     });
     return out.join('');
@@ -148,6 +148,9 @@
     var bits = [lifts.length + ' lift rides'];
     bits.push(Math.round(plan.rise).toLocaleString() + ' vertical feet');
     if (plan.lunchAt) bits.push('lunch at ' + C.hhmm(plan.lunchAt));
+    plan.rows.forEach(function (r) {
+      if (r.kind === 'lunch' && r.stop === 'break') bits.push('a break at ' + r.venue + ' at ' + C.hhmm(r.at));
+    });
     /* A13: WHERE THE DAY ENDS IS WHERE HE ASKED IT TO END.
        This always named the START, so "end at Lionshead" came back as
        "you are back at Golden Peak at 3:21" while the run-by-run finished at
@@ -380,17 +383,29 @@
     return (parsed && parsed.lunch && parsed.lunch[0]) ? parsed.lunch[0] : 'that lunch stop';
   }
 
-  function askLunch(text) {
+  /* HIS CALL, 2026-12-18: lunch and breaks are an important piece of the
+     day, so whichever he did not mention gets asked about, every day,
+     once, in one question. */
+  var PENDWHAT = null;
+  function askLunch(text, what) {
     PENDING = text;
+    PENDWHAT = what || 'lunch';
     ASKED = false;
     var w = document.getElementById('daywait');
     if (w) w.remove();
     var ans = document.getElementById('dayans');
     if (!ans) return;
     var v = openVenues();
-    ans.textContent = 'Where do you want lunch, and roughly when? ' +
-      (v.length ? 'Turning today: ' + v.slice(0, 6).join(', ') + '. ' : '') +
-      'Or tell me no lunch and I will ski you through.';
+    var spots = v.length ? 'Open today: ' + v.slice(0, 6).join(', ') + '. ' : '';
+    if (PENDWHAT === 'both')
+      ans.textContent = 'Where do you want lunch, and roughly when? And any breaks, where, when, and for how long? ' +
+        spots + 'Or tell me no lunch or no breaks.';
+    else if (PENDWHAT === 'breaks')
+      ans.textContent = 'Any breaks today? Tell me where, when, and for how long (20 minutes if you do not say). ' +
+        spots + 'Or tell me no breaks.';
+    else
+      ans.textContent = 'Where do you want lunch, and roughly when? ' + spots +
+        'Or tell me no lunch and I will ski you through.';
     reveal('dayans');
   }
 
@@ -431,15 +446,40 @@
       DLASKED = false;   /* a brand new day gets asked again */
     }
     if (PENDING) {
-      var reply = text;
-      if (!/\b(lunch|eat|food)\b/i.test(reply)) reply = 'lunch ' + reply;
+      var reply = text, low = ' ' + text.toLowerCase() + ' ';
+      var saidNo = /^\s*(no|nope|none|nah|neither|no thanks)\W*$/i.test(text);
+      var hasBreak = /\b(break|rest|warm(?:ing)? up|coffee|hot chocolate|pit stop|stop)\b/.test(low);
+      var hasLunch = /\b(lunch|eat|food)\b/.test(low);
+      if (PENDWHAT === 'breaks') {
+        if (saidNo) reply = 'no breaks';
+        else if (!hasBreak && !/\bno\b/.test(low)) reply = 'break ' + reply;
+      } else if (PENDWHAT === 'both') {
+        if (saidNo) reply = 'no lunch, no breaks';
+        else {
+          if (!hasLunch && !hasBreak) reply = 'lunch ' + reply;
+          else if (!hasLunch && hasBreak && !/\bno lunch\b/.test(low)) {
+            /* "Mid-Vail at noon, break at Two Elk at 2": the part before the
+               break is the lunch */
+            var cut = reply.search(/\b(break|rest|warm|coffee|hot chocolate|pit stop|stop)\b/i);
+            var head = reply.slice(0, cut).replace(/[,\s]+(and)?\s*$/i, '');
+            if (head.trim()) reply = 'lunch ' + head + ', ' + reply.slice(cut);
+          }
+          /* a lunch answer with no break in it means no breaks */
+          if (!hasBreak) reply += ', no breaks';
+        }
+      } else {
+        if (!hasLunch) reply = 'lunch ' + reply;
+      }
       text = PENDING + ', ' + reply;
       PENDING = null;
+      PENDWHAT = null;
       ASKED = true;
     }
     try {
       var parsed0 = PR.parse(text, {season: 'early'});
-      if (!ASKED && PR.missing(parsed0).indexOf('LUNCH') >= 0) { askLunch(text); return; }
+      var gaps0 = PR.missing(parsed0);
+      var needL = gaps0.indexOf('LUNCH') >= 0, needB = gaps0.indexOf('BREAKS') >= 0;
+      if (!ASKED && (needL || needB)) { askLunch(text, needL && needB ? 'both' : (needL ? 'lunch' : 'breaks')); return; }
       /* A BEGINNER IS ASKED ABOUT THE END OF THE DAY FIRST. His rules,
          2026-12-18: a ride down is only ever the last move of the day (Riva
          Bahn to its mid station aside), and a beginner has to be asked and
@@ -471,6 +511,7 @@
              finishBy: parsed.finishBy || '15:30',
              band: parsed.band || 4, areas: parsed.areas,
              powder: parsed.powder, season: 'early', lunch: parsed.lunch,
+             lunchMin: parsed.lunchMin || undefined, breaks: parsed.breaks || undefined,
              download: parsed.download || null,
              beam: parsed.areas && parsed.areas.length > 5 ? 40 : 24};
       // What is actually turning on the hill, if the feed answered in time.
@@ -567,14 +608,20 @@
       try { window.SKOPE_BRIDGE_LAST = LAST; } catch (e) {}
     } catch (e) { err = e.message; }
 
+    /* the planner moved lunch to make the day fit: say so, never silently */
+    if (!err && plan && req && req.lunch && !LUNCHMISS && plan.lunchAt != null) {
+      var wq = String(req.lunch[1]).split(':'), wantL = (+wq[0]) * 60 + (+wq[1] || 0);
+      if (Math.abs(plan.lunchAt - wantL) > 10)
+        LUNCHMISS = 'Lunch at ' + req.lunch[0] + ' at ' + C.hhmm(wantL) +
+          ' would not fit with everything else in this day, so it is at ' + C.hhmm(plan.lunchAt) + ' instead.';
+    }
     var w = document.getElementById('daywait');
     if (w) w.remove();
     var ans = document.getElementById('dayans');
-    if (!err && plan && LUNCHMISS && ans) {
-      ans.textContent = LUNCHMISS;
-      reveal('dayans');
-      LUNCHMISS = null;
-    }
+    /* the note used to be written here and then overwritten a moment later
+       by the day's sentence, so he never saw it. It is kept and added after. */
+    var NOTE = null;
+    if (!err && plan && LUNCHMISS) { NOTE = LUNCHMISS; LUNCHMISS = null; }
     if (err) {
       if (ans) { ans.textContent = 'That broke the planner: ' + err; reveal('dayans'); }
       return;
@@ -599,6 +646,7 @@
     // card: a timed reveal that lands while the page is still busy with the
     // search can be missed entirely, and an empty gap where the plan should be
     // is a much worse trade than losing a 400ms fade.
+    if (NOTE && ans) ans.textContent = (ans.textContent ? ans.textContent + ' ' : '') + NOTE;
     reveal('dayans'); reveal('daycard'); reveal('dayacts');
   }
 

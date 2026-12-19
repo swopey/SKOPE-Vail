@@ -1,4 +1,4 @@
-/* SKOPE planner-day D9 - a ride down is only ever the last move home (except #6 to its mid station) - 2026-12-18 */
+/* SKOPE planner-day D10 - lunch and any number of breaks, each its own stop; was D9 - a ride down is only ever the last move home (except #6 to its mid station) - 2026-12-18 */
 /*
   SKOPE PLANNER — the day builder, in the browser. Part two.
 
@@ -567,7 +567,10 @@
       // no late side at all anywhere that takes a reservation ("you gotta be
       // early if not on time"). If riding now would sit you down too early, lap
       // where you stand until it is time.
-      var lv = pins.lunch;
+      /* LUNCH AND BREAKS ARE STOPS, IN TIME ORDER. Whichever one is next is
+         the one this chair can serve. */
+      var cs0 = (pins.stops || [])[state.si || 0];
+      var lv = cs0 ? [cs0.venue, cs0.want] : null;
       if (lv && !state.lunchDone && D().ops.venues[lv[0]].ride.indexOf(pid) >= 0) {
         var W = D().ops.lunch_window;
         var late = D().ops.venues[lv[0]].reservation ? W.reservation_late : W.walkin_late;
@@ -596,10 +599,9 @@
       var Wl = D().ops.lunch_window, lvv = lv && D().ops.venues[lv[0]];
       var tooSoon = lv && lvv && clock < lv[1] - (lvv.reservation ? Wl.reservation_early : Wl.walkin_early) - 30;
       if (lv && !state.lunchDone && !tooSoon && lvv.ride.indexOf(pid) >= 0) {
-        state.lunchAt = clock;
-        state.lunchDone = true;
-        rows.push({kind: 'lunch', venue: lv[0], at: clock});
-        clock += (pins.lunchMin || 40);
+        markStop(pins, state, clock);
+        rows.push({kind: 'lunch', venue: lv[0], at: clock, stop: cs0.kind, min: cs0.min});
+        clock += cs0.min;
       }
     }
     return {rows: rows, clock: clock, node: node, rise: rise + (state.riseExtra || 0),
@@ -633,8 +635,23 @@
   // you sit down when you get there; anywhere that takes a reservation, and
   // anything at the bottom of a village, gets no late side at all, so if you
   // would arrive early you lap on the way rather than stand at the door.
-  function eatAt(M, node, clock, pins, state) {
-    var venue = pins.lunch[0], want = pins.lunch[1];
+  /* one stop done: the next one in time order becomes the live one */
+  function markStop(pins, state, at) {
+    var k = state.si || 0, sp = pins.stops[k];
+    state.stopAt = (state.stopAt || []).concat([at]);
+    if (sp.kind === 'lunch') state.lunchAt = at;
+    state.si = k + 1;
+    state.lunchDone = state.si >= pins.stops.length;
+  }
+
+  function eatAt(M, node, clock, pins, state, k) {
+    if (k === undefined) k = state.si || 0;
+    /* this stop already happened on a chair earlier in the day */
+    if ((state.si || 0) > k) return {rows: [], clock: clock, node: node, rise: 0};
+    /* an earlier stop has not happened yet: stops go in time order */
+    if ((state.si || 0) < k) return null;
+    var sp = pins.stops[k];
+    var venue = sp.venue, want = sp.want;
     var dest = D().ops.venues[venue].node;
     if (!dest) return null;
     var rows = [], c = clock, rise = 0;
@@ -666,10 +683,9 @@
       else rows.push({kind: 'ski', runs: mv.runs, at: c});
       c += mv.minutes;
     });
-    state.lunchAt = c;
-    state.lunchDone = true;
-    rows.push({kind: 'lunch', venue: venue, at: c});
-    c += (pins.lunchMin || 40);
+    markStop(pins, state, c);
+    rows.push({kind: 'lunch', venue: venue, at: c, stop: sp.kind, min: sp.min});
+    c += sp.min;
     state.exitAt = dest;
     // Gopher Hill is in the list for a beginner and out of it for everybody
     // else, the same shape as his Wapiti #24 rule. Two Elk has no exit rule at
@@ -696,7 +712,7 @@
     M._dl = req.download || null;
     var t0 = mins(req.startTime || '08:30');
     var start = C.place(req.start), finish = C.place(req.finish || req.start);
-    var pins = {lunch: null, lunchMin: req.lunchMin || 40};
+    var pins = {lunch: null, lunchMin: req.lunchMin || 40, stops: []};
     /* A LUNCH THE MOUNTAIN DOES NOT SERVE IS NOT A REASON TO THROW.
        Anything that was not a [venue, time] pair for a venue we actually
        carry went straight through to ops.venues[...] and died on .ride,
@@ -704,7 +720,17 @@
     if (req.lunch && req.lunch.length === 2 &&
         D().ops.venues[req.lunch[0]] && D().ops.venues[req.lunch[0]].ride) {
       pins.lunch = [req.lunch[0], mins(req.lunch[1])];
+      pins.stops.push({venue: req.lunch[0], want: mins(req.lunch[1]),
+                       min: req.lunchMin || 40, kind: req.isBreak ? 'break' : 'lunch'});
     }
+    /* BREAKS ON TOP OF LUNCH. A break is its own stop: its place, its time,
+       and how long he sits (20 minutes unless he says). */
+    (req.breaks || []).forEach(function (b) {
+      if (!b || !D().ops.venues[b[0]] || !D().ops.venues[b[0]].ride || !b[1]) return;
+      pins.stops.push({venue: b[0], want: mins(b[1]), min: b[2] || 20, kind: 'break'});
+    });
+    pins.stops.sort(function (a, b) { return a.want - b.want; });
+    if (!pins.lunch && pins.stops.length) pins.lunch = [pins.stops[0].venue, pins.stops[0].want];
 
     var liftSet = {}, A = AREAS();
     if (req.lifts) req.lifts.forEach(function (p) { liftSet[p] = 1; });
@@ -718,10 +744,10 @@
     Object.keys(liftSet).forEach(function (p) { if (!D().pods[p]) delete liftSet[p]; });
     // a pinned venue drags its carrier lift into the day even when the area it
     // belongs to was never asked for
-    if (pins.lunch) {
-      var carriers = D().ops.venues[pins.lunch[0]].ride;
+    pins.stops.forEach(function (sp) {
+      var carriers = D().ops.venues[sp.venue].ride;
       if (carriers.length && !carriers.some(function (p) { return liftSet[p]; })) liftSet[carriers[0]] = 1;
-    }
+    });
 
     var groups = orderingGroups(liftSet), names = Object.keys(groups), perms = {};
     names.forEach(function (a) { perms[a] = orders(groups[a]); });
@@ -733,16 +759,18 @@
     // A LUNCH STOP IS A STEP THE SWEEP ORDERS, for every venue. His correction:
     // TWO ELK HAS TWO WAYS IN, Sourdough #14 to the door and Orient #21 skied
     // from its top, so pinning only the ride lifts made #14 the single answer.
-    var lunchStop = null;
-    if (pins.lunch) {
-      lunchStop = '** ' + pins.lunch[0];
-      names.push(lunchStop);
-      perms[lunchStop] = [[]];
-    }
+    var stopName = {};
+    pins.stops.forEach(function (sp, k) {
+      var nmS = '** ' + sp.venue + (k ? ' #' + k : '');
+      stopName[nmS] = k;
+      names.push(nmS);
+      perms[nmS] = [[]];
+    });
 
     var beamWidth = req.beam || 24, full = (1 << names.length) - 1;
     var layer = {};
-    layer[0] = [{sc: 0, clock: t0, node: start, rows: [], rise: 0, lunchDone: false, lunchAt: null, used: {}}];
+    layer[0] = [{sc: 0, clock: t0, node: start, rows: [], rise: 0, lunchDone: !pins.stops.length, lunchAt: null,
+                 si: 0, stopAt: [], used: {}}];
     var done = null;
 
     for (var step = 0; step < names.length; step++) {
@@ -752,17 +780,16 @@
           names.forEach(function (a, i) {
             if (+mask & (1 << i)) return;
             perms[a].forEach(function (seq) {
-              var st = {lunchDone: S.lunchDone, lunchAt: S.lunchAt,
+              var st = {lunchDone: S.lunchDone, lunchAt: S.lunchAt, si: S.si, stopAt: S.stopAt,
                         used: Object.assign({}, S.used), allRows: S.rows,
                         exitPref: S.exitPref, exitAt: S.exitAt,
                         exitUsed: S.exitUsed};
               var w;
-              if (a === lunchStop) {
+              if (a in stopName) {
                 // ALREADY EATEN IS ALREADY DONE. Skipping the stop when lunch
                 // fired during an area walk left it permanently unticked, so
                 // the sweep could never complete and the day came back empty.
-                if (S.lunchDone) w = {rows: [], clock: S.clock, node: S.node, rise: 0};
-                else w = eatAt(M, S.node, S.clock, pins, st);
+                w = eatAt(M, S.node, S.clock, pins, st, stopName[a]);
               } else {
                 w = walkArea(M, S.node, S.clock, seq, pins, st);
               }
@@ -772,7 +799,10 @@
               if (w.dropped && w.dropped.length)
                 nrows = nrows.concat([{kind: 'dropped', lifts: w.dropped, at: w.clock}]);
               var pen = 0;
-              if (pins.lunch && st.lunchAt) pen = Math.abs(st.lunchAt - pins.lunch[1]) * 3;
+              /* every step after a stop keeps paying for how far it missed,
+                 the same weight lunch always carried */
+              for (var sk = 0; sk < (st.si || 0); sk++)
+                pen += Math.abs(st.stopAt[sk] - pins.stops[sk].want) * 3;
               // THE FIRST CHAIR AFTER A BASE LUNCH IS THE WAY OUT. Preferring
               // it inside travel is not enough: when the area swept next OWNS
               // the base, its own permutation picks the lift.
@@ -799,6 +829,7 @@
               (nxt[nm][w.node] = nxt[nm][w.node] || []).push({
                 sc: S.sc + pen, clock: w.clock, node: w.node, rows: nrows,
                 rise: S.rise + w.rise, lunchDone: st.lunchDone, lunchAt: st.lunchAt,
+                si: st.si, stopAt: st.stopAt,
                 used: st.used, exitPref: st.exitPref, exitAt: st.exitAt,
                 exitUsed: st.exitUsed});
             });
@@ -859,7 +890,7 @@
 
     var out = [];
     done.slice(0, 6).forEach(function (S) {
-      if (pins.lunch && !S.lunchDone) return;
+      if (pins.stops.length && !S.lunchDone) return;
       var rws = S.rows.slice(), c = S.clock, rise = S.rise, node = S.node;
       /* ASKED TO END ON A RIDE DOWN, BUT THE DAY ALREADY ENDS LOW. The sweep
          fills the day right up to the finish and leaves him near the bottom,
@@ -883,7 +914,8 @@
           for (var bi = rws.length - 1; bi > 0; bi--) {
             var rr = rws[bi];
             if (rr.kind !== 'lift' || !rr.pid) continue;
-            if (S.lunchAt !== null && S.lunchAt !== undefined && rr.at <= S.lunchAt) break;
+            var lastStop = (S.stopAt && S.stopAt.length) ? S.stopAt[S.stopAt.length - 1] : null;
+            if (lastStop !== null && rr.at <= lastStop) break;
             var bns = Object.keys(M.board).filter(function (n2) { return (M.board[n2] || []).indexOf(rr.pid) >= 0; });
             var hit = null;
             for (var bj = 0; bj < bns.length && !hit; bj++) {
@@ -948,18 +980,22 @@
         c += mv.minutes;
       });
       if (req.finishBy && c > mins(req.finishBy)) return;
-      out.push({score: S.sc, finish: c, rows: tidy(rws), rise: rise, lunchAt: S.lunchAt, M: M, trimmed: trimmed});
+      out.push({score: S.sc, finish: c, rows: tidy(rws), rise: rise, lunchAt: S.lunchAt, stopAt: S.stopAt, M: M, trimmed: trimmed});
     });
     // A PIN IS A CONSTRAINT, SO IT DECIDES THE PICK. Scoring alone let a plan
     // whose lunch landed ten minutes early beat one that hit the window.
     function misses(p) {
-      if (!pins.lunch) return 0;
-      if (p.lunchAt === null || p.lunchAt === undefined) return 1;
-      var v = D().ops.venues[pins.lunch[0]], W = D().ops.lunch_window;
-      var late = v.reservation ? W.reservation_late : W.walkin_late;
-      var early = v.reservation ? W.reservation_early : W.walkin_early;
-      var got = Math.round(p.lunchAt), want = Math.round(pins.lunch[1]);
-      return (got >= want - early && got <= want + late) ? 0 : 1;
+      var n = 0;
+      pins.stops.forEach(function (sp, k) {
+        var at = (p.stopAt || [])[k];
+        if (at === null || at === undefined) { n++; return; }
+        var v = D().ops.venues[sp.venue], W = D().ops.lunch_window;
+        var late = v.reservation ? W.reservation_late : W.walkin_late;
+        var early = v.reservation ? W.reservation_early : W.walkin_early;
+        var got = Math.round(at), want = Math.round(sp.want);
+        if (!(got >= want - early && got <= want + late)) n++;
+      });
+      return n;
     }
     /* HOW MUCH OF THIS DAY IS THE SKIING HE ASKED FOR. The lap ordering alone
        could not deliver a style, because the day that gets chosen is picked

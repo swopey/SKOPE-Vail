@@ -1,4 +1,4 @@
-/* SKOPE parse R4 - reads half days and start/end times like "12 to 4" and "to close" - 2026-12-18 */
+/* SKOPE parse R6 - breaks are their own stops; lunch and breaks always asked unless said; "go up at 10"; plain "9 to 1" - 2026-12-18 */
 /*
   WHAT HE TYPED, TURNED INTO A REQUEST.
 
@@ -149,7 +149,7 @@
     if (endM) BASES.forEach(function (b) { if (b[0].test(endM[4])) req.finish = b[1]; });
 
     // the clock
-    var st = t.match(/\b(first chair|start(?:ing)?|from|begin(?:ning)?)\b[^.]{0,20}?\b(\d{1,2}[:.]?\d{0,2}\s*(am|pm)?|noon)/);
+    var st = t.match(/\b(first chair|start(?:ing)?|from|begin(?:ning)?|(?:go|going|gonna go|head|heading|get|getting|be) up|on the hill|get there|hit the (?:hill|lifts?))\b[^.]{0,20}?\b(\d{1,2}[:.]?\d{0,2}\s*(am|pm)?|noon)/);
     if (st) st = [st[0], st[1], null, st[2]];
     if (st) req.startTime = clock(st[3]);
     if (/\bfirst chair\b/.test(t) && !req.startTime)
@@ -172,6 +172,11 @@
        as long as it is not the run called 12 to 1 Connector */
     var rng2 = t.match(/\b(?:from|between|ski(?:ing)?)\s+(\d{1,2}(?::\d{2})?\s*(?:am|pm)?)\s*(?:to|til|till|until|and|-|\u2013)\s*(\d{1,2}(?::\d{2})?\s*(?:am|pm)?)\b(?!\s*connector)/);
     if (rng && /am|pm|:/.test(rng[0]) && !/connector/.test(t.slice(t.indexOf(rng[0]) + rng[0].length, t.indexOf(rng[0]) + rng[0].length + 12))) {
+      if (!req.startTime) req.startTime = clock(rng[1]);
+      if (!req.finishBy) req.finishBy = clock(rng[2]);
+    } else if (!rng2 && rng && !/connector/.test(t.slice(t.indexOf(rng[0]), t.indexOf(rng[0]) + rng[0].length + 12)) &&
+               +rng[1] >= 7 && +rng[1] <= 12 && ((+rng[2] >= 1 && +rng[2] <= 5) || +rng[2] === 12 || (+rng[2] > +rng[1] && +rng[2] <= 12))) {
+      /* a bare "9 to 1" reads as ski hours too */
       if (!req.startTime) req.startTime = clock(rng[1]);
       if (!req.finishBy) req.finishBy = clock(rng[2]);
     } else if (rng2) {
@@ -199,8 +204,7 @@
         if (pmHalf) { req.startTime = '12:00'; req.finishBy = '15:30'; }
         else { req.startTime = opt.season === 'early' ? '09:00' : '08:30'; req.finishBy = '12:30'; }
       }
-      /* no lunch question on a half day unless he brings lunch up */
-      if (!/\b(lunch|eat|food)\b/.test(t)) req.noLunch = true;
+      /* HIS CALL: lunch and breaks are always asked about, half day or not */
     }
 
     // lunch: the venue, then the time nearest the word
@@ -210,6 +214,37 @@
     /* SAYING NO IS AN ANSWER. Without this the screen would ask about lunch
        again every time he said he did not want one. */
     if (/\bno lunch\b|\bskip(?:ping)? lunch\b|\bwithout lunch\b|\bdon'?t want lunch\b|\bno stop\b|\bnot stopping\b|\bski through\b/.test(t)) req.noLunch = true;
+    /* A BREAK IS NOT LUNCH, AND IT IS NOT INSTEAD OF LUNCH. "No lunch but I
+       want a break at Two Elk at 11:30" threw the break away with the lunch.
+       Every break he names is its own stop: the place, the time, and how
+       long he sits (20 minutes unless he says, "30 minute break"). A day
+       can have lunch and breaks both. */
+    function howLong(x) {
+      var m = x.match(/\b(\d{1,3})\s*(?:-|\s)?\s*(?:min|mins|minute|minutes)\b/);
+      if (m) return Math.max(5, Math.min(120, +m[1]));
+      if (/\bhalf (?:an )?hour\b/.test(x)) return 30;
+      if (/\b(?:an|one|1) hour\b|\bhour[- ]long\b/.test(x)) return 60;
+      return null;
+    }
+    var BRK = /\b(break|rest|warm(?:ing)? up|coffee|hot chocolate|pit stop|stop)\b/g, bm;
+    req.breaks = [];
+    while ((bm = BRK.exec(t))) {
+      var cs1 = Math.max(t.lastIndexOf(',', bm.index), t.lastIndexOf('.', bm.index), t.lastIndexOf(';', bm.index)) + 1;
+      if (/\bno (?:stops?|breaks?|rests?)\b|\bnot stopping\b|\blunch (?:stop|break)\b/.test(t.slice(Math.max(0, bm.index - 6), bm.index + 10))) continue;
+      var bTail = t.slice(bm.index, bm.index + 52).split(/[,.;]/)[0];
+      var bHead = t.slice(cs1, bm.index);
+      var bVenue = null;
+      VENUES.forEach(function (v) {
+        var re = new RegExp('\\b' + v.toLowerCase().replace(/[^a-z ]/g, '.?'));
+        if (re.test(bTail) && (!bVenue || v.length > bVenue.length)) bVenue = v;
+      });
+      bVenue = venueSaid(bTail) || bVenue;
+      if (/\btwo ?elk\b/.test(bTail)) bVenue = 'Two Elk Lodge';
+      if (!bVenue) continue;
+      var bt2 = bTail.match(/\b(?:at|around|by|about)\s+(\d{1,2}[:.]?\d{0,2}\s*(?:am|pm)?|noon)\b/) ||
+                bTail.match(/\b(\d{1,2}:\d{2}\s*(?:am|pm)?|\d{1,2}\s*(?:am|pm))\b/);
+      req.breaks.push([bVenue, bt2 ? clock(bt2[1]) : null, howLong(bHead + ' ' + bTail) || 20]);
+    }
     var lunchM = t.match(/\b(lunch|eat|food)\b([^,.;]{0,48})/);
     if (lunchM) {
       /* THE VENUE IS THE ONE BESIDE THE WORD LUNCH.
@@ -229,12 +264,30 @@
          in Vail Village, because Lions Head matched nothing and the start
          location did. */
       venue = venueSaid(tail) || vTail || venueSaid(t) || vAny;
-      if (/\btwo ?elk\b/.test(t)) venue = 'Two Elk Lodge';
+      /* Two Elk beside the word lunch, or anywhere when nothing else was named */
+      if (/\btwo ?elk\b/.test(tail) || (!venue && /\btwo ?elk\b/.test(t))) venue = 'Two Elk Lodge';
       if (/\bbase of (vail )?village\b|\bvillage base\b|\bbase\b.{0,12}\bvillage\b/.test(t)) venue = 'Vail Village';
       var lt = tail.match(/\b(\d{1,2}[:.]?\d{0,2}\s*(?:am|pm)?|noon)\b/);
       var when = lt ? clock(lt[1]) : '12:30';
-      if (venue && !req.noLunch) req.lunch = [venue, when];
+      if (venue && !req.noLunch) {
+        req.lunch = [venue, when];
+        var lm = howLong(lunchM[0]);
+        if (lm) req.lunchMin = lm;
+      }
     }
+    /* a break with no time sits halfway between the start and lunch (or
+       the end of the day when there is no lunch) */
+    req.breaks.forEach(function (b) {
+      if (b[1]) return;
+      function c2m(c) { var q = c.split(':'); return +q[0] * 60 + (+q[1]); }
+      var from = c2m(req.startTime || (opt.season === 'early' ? '09:00' : '08:30'));
+      var to = req.lunch ? c2m(req.lunch[1]) : c2m(req.finishBy || '15:30');
+      var mid = Math.round((from + to) / 2);
+      b[1] = ('0' + Math.floor(mid / 60)).slice(-2) + ':' + ('0' + (mid % 60)).slice(-2);
+    });
+    /* SAYING NO TO BREAKS IS AN ANSWER TOO */
+    if (/\bno breaks?\b|\bwithout (?:a )?breaks?\b|\bno stops\b|\bnot stopping\b|\bski through\b|\bno rests?\b/.test(t)) req.noBreaks = true;
+    if (!req.breaks.length) delete req.breaks;
 
     /* DOWNLOADING IS HIS CALL, NOT THE PLANNER'S. People do not ride a lift
        down for the sake of it, so SKOPE only plans one when the day says so:
@@ -285,6 +338,8 @@
     if (!req.finishBy) gaps.push('FINISH');
     if (!req.band) gaps.push('ABILITY');
     if (!req.lunch && !req.noLunch) gaps.push('LUNCH');
+    /* HIS CALL: "ask about lunch/breaks no matter what with a day" */
+    if (!(req.breaks && req.breaks.length) && !req.noBreaks) gaps.push('BREAKS');
     return gaps;
   }
 
