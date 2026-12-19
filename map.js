@@ -1,4 +1,4 @@
-/* SKOPE map B108 */
+/* SKOPE map B109 */
 /*
   THE LIVE MAP. Faces the way you are going, zoomed in, with the dot and the
   line ahead of you, the way a maps app does.
@@ -238,7 +238,7 @@
   /* THE PLAN, DRAWN. The route source was being created and then never given
      anything, so this screen was satellite and a dot and nothing else. The
      day's runs are pulled out of the map file by name and laid down in order. */
-  var BUILD = "B108";          /* kept in step with line 1 by the build check */
+  var BUILD = "B109";          /* kept in step with line 1 by the build check */
   var CUTS = null;            /* the locked cut point for each transition */
   var RUNOUT = null;          /* the shared bottom line into a lift base */
   var LIFTEND = null;         /* which end of each lift is the base */
@@ -285,10 +285,21 @@
     if (!host || document.getElementById('sklaps')) return;
     var bar = document.createElement('div');
     bar.id = 'sklaps';
-    bar.style.cssText = 'position:absolute;left:0;right:0;bottom:62px;z-index:5;' +
+    /* B120: SIT ABOVE THE BUTTONS, NOT ON THEM. The row was pinned 62px up,
+       but on an iPhone the Re-centre / Close bar is taller than that (it
+       adds the home-bar space), so the numbers sat on top of the buttons.
+       Now the row is placed by measuring the button bar itself. */
+    bar.style.cssText = 'position:absolute;left:0;right:0;bottom:calc(86px + env(safe-area-inset-bottom));z-index:5;' +
       'display:flex;gap:6px;overflow-x:auto;padding:0 12px 2px;' +
       '-webkit-overflow-scrolling:touch;scrollbar-width:none';
     host.appendChild(bar);
+    function seat() {
+      var bot = document.querySelector('#skopemap .skm-bot');
+      if (bot && bot.offsetHeight) bar.style.bottom = (bot.offsetHeight + 6) + 'px';
+    }
+    seat();
+    setTimeout(seat, 300);
+    window.addEventListener('resize', seat);
     buildLapChips();
   }
 
