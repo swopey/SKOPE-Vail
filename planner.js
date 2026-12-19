@@ -1,4 +1,4 @@
-/* SKOPE planner P17 - one run with a different opener is one lap; blacks win over blues when both asked; P16 - a day of named colours leans away from greens and cat tracks; P15 styles are vocabulary, not a menu */
+/* SKOPE planner P18 - goodMi reward; P17 - one run with a different opener is one lap; blacks win over blues when both asked; P16 - a day of named colours leans away from greens and cat tracks; P15 styles are vocabulary, not a menu */
 /*
   SKOPE PLANNER — the day builder, in the browser.
 
@@ -473,6 +473,18 @@
       tot += mi; if (d === 'more') blue += mi;
     });
     return tot ? blue / tot : 0;
+  };
+  /* miles of the skiing asked for, a black counted double when blacks were
+     asked for */
+  Mountain.prototype.goodMi = function (runs) {
+    var w = this.wantDiff, mi = 0;
+    if (!w) return 0;
+    var blk = w.indexOf('most') >= 0 && w.indexOf('more') >= 0;
+    (runs || []).forEach(function (r) {
+      var d = diffOf(r), l = first(D.len_mi, r, null) || 0.3;
+      if (w.indexOf(d) >= 0) mi += (blk && (d === 'most' || d === 'extreme')) ? 2 * l : l;
+    });
+    return mi;
   };
   Mountain.prototype.wantedShare = function (runs) {
     return 1 - unwantedShare(runs, this.wantDiff, this.noRoads);

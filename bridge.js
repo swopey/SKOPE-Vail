@@ -1,4 +1,4 @@
-/* SKOPE bridge A18 - passes the colours asked for to the planner; asks lunch and breaks; shows breaks - 2026-12-18 */
+/* SKOPE bridge A19 - a follow-up changes the last day; named runs are wanted; A18 - passes the colours asked for to the planner; asks lunch and breaks; shows breaks - 2026-12-18 */
 /*
   THE BRIDGE. His built screen on the outside, the real planner underneath.
 
@@ -18,7 +18,7 @@
   'use strict';
   var C, P, PR, READY = false, LAST = null, LIVE = null, DATA = null, TRAILS = null, PENDING = null, ASKED = false, LUNCHMISS = null, PENDDL = null, DLASKED = false;
   var FEEDT0 = Date.now(), LIVEIN = false, TRAILSIN = false, TRAILRAW = null, TRAILWHY = null;
-  var BUILDTAG = 'A18';
+  var BUILDTAG = 'A19';
   function FEEDSIN() { return LIVEIN && TRAILSIN; }
 
   var SYM = {e: '●', m: '■', b: '◆', x: '◆◆'};
@@ -387,6 +387,35 @@
      day, so whichever he did not mention gets asked about, every day,
      once, in one question. */
   var PENDWHAT = null;
+  /* RUNS HE NAMES ARE RUNS HE WANTS. "More Northstar runs", "ski Wildcard":
+     nothing read a run's name out of a message, so naming one did nothing.
+     Each run on the mountain is matched by its plain name (Northstar finds
+     Northstar top and bottom). A name that is also a lift, a base or a
+     restaurant (Northwoods, Sourdough, Avanti) only counts as a run when it
+     is followed by "run" or "runs". */
+  function namedRuns(text) {
+    var out = [], t = ' ' + String(text || '').toLowerCase().replace(/[\u2019']/g, "'") + ' ';
+    if (!DATA || !DATA.runs) return out;
+    var other = {};
+    Object.keys(DATA.pods || {}).forEach(function (p) {
+      var n = String((DATA.pods[p] || {}).name || '').toLowerCase();
+      n.split(/\s+(?:express|gondola|bahn|#)/)[0].split(' ').length && (other[n.replace(/ express$| gondola$/, '').trim()] = 1);
+    });
+    ['vail village', 'lionshead', 'golden peak', 'cascade', 'mid-vail', 'two elk', "eagle's nest", 'blue sky'].forEach(function (b) { other[b] = 1; });
+    var bases = {};
+    Object.keys(DATA.runs).forEach(function (r) {
+      var b = r.toLowerCase().replace(/\s*\(.*?\)\s*/g, ' ').replace(/[\u2019']/g, "'").trim();
+      if (b.length < 4 || /road|catwalk|connector|line$|access/.test(b)) return;
+      (bases[b] = bases[b] || []).push(r);
+    });
+    Object.keys(bases).sort(function (a, b) { return b.length - a.length; }).forEach(function (b) {
+      var esc = b.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      var need = other[b] ? '\\s+runs?\\b' : '';
+      if (new RegExp("[^a-z']" + esc + need + "(?![a-z])").test(t)) out = out.concat(bases[b]);
+    });
+    return out;
+  }
+
   function askLunch(text, what) {
     PENDING = text;
     PENDWHAT = what || 'lunch';
@@ -475,6 +504,21 @@
       PENDWHAT = null;
       ASKED = true;
     }
+    /* A FOLLOW-UP CHANGES THE LAST DAY, IT DOES NOT START OVER. "Can we
+       add more Northstar runs?" was planned as a brand new day with nothing
+       else in it, so the start, the times and the lunch at Two Elk all
+       vanished. A message that names no start and reads as a change to the
+       day is added onto the last request instead. */
+    try {
+      if (!PENDING && LAST && LAST.text && !/\bnew day\b|\bstart over\b|\bfrom scratch\b/i.test(text)) {
+        var pf = PR.parse(text, {season: 'early'});
+        if (!pf.start && !pf.startTime && !pf.finishBy &&
+            /\b(add|more|less|fewer|swap|instead|also|can we|could we|change|replace|another|again|extra|throw in|include|skip|drop|without|lots of|a few)\b/i.test(text)) {
+          text = LAST.text + ', ' + text;
+          ASKED = true;   /* lunch and breaks were already settled for that day */
+        }
+      }
+    } catch (e) {}
     try {
       var parsed0 = PR.parse(text, {season: 'early'});
       var gaps0 = PR.missing(parsed0);
@@ -514,6 +558,7 @@
              lunchMin: parsed.lunchMin || undefined, breaks: parsed.breaks || undefined,
              wantDiff: parsed.wantDiff || null, noRoads: !!parsed.noRoads,
              download: parsed.download || null,
+             favRuns: namedRuns(text),
              beam: parsed.areas && parsed.areas.length > 5 ? 40 : 24};
       // What is actually turning on the hill, if the feed answered in time.
       if (LIVE && LIVE.count) {
@@ -603,7 +648,7 @@
           }
         }
       }
-      LAST = {req: req, parsed: parsed, plan: plan};
+      LAST = {req: req, parsed: parsed, plan: plan, text: text};
       /* the last day built, so a check can look at what the screen actually
          made rather than reading it back off the card */
       try { window.SKOPE_BRIDGE_LAST = LAST; } catch (e) {}

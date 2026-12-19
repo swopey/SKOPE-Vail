@@ -1,4 +1,4 @@
-/* SKOPE planner-day D13 - routes wait for a lift to open; laps ranked by the colours asked for, blacks first; Gondola One not lapped on a colour day; D12 - Little Eagle, Gopher Hill and the carpets are beginner only; a blues-and-blacks day stays on blues and blacks; was D10 - lunch and any number of breaks, each its own stop; was D9 - a ride down is only ever the last move home (except #6 to its mid station) - 2026-12-18 */
+/* SKOPE planner-day D14 - every level gets sensible colour defaults; the day score rewards the skiing asked for; named runs get laps; beginner lifts not used past beginner; D13 - routes wait for a lift to open; laps ranked by the colours asked for, blacks first; Gondola One not lapped on a colour day; D12 - Little Eagle, Gopher Hill and the carpets are beginner only; a blues-and-blacks day stays on blues and blacks; was D10 - lunch and any number of breaks, each its own stop; was D9 - a ride down is only ever the last move home (except #6 to its mid station) - 2026-12-18 */
 /*
   SKOPE PLANNER — the day builder, in the browser. Part two.
 
@@ -100,6 +100,18 @@
   /* SPEED: the same trip at the same minute is asked for over and over while
      the day is being built (every ordering tries it again). The answer can
      not change, so it is worked out once and remembered for this build. */
+  /* GOOD DEFAULTS. A skier who did not name colours still skis like their
+     level: a strong skier wants blues and blacks, an expert the lot, an
+     intermediate blues. Without this an expert day came back 2% black and a
+     third cat track, because only a day that NAMED colours leaned away from
+     the flats. A beginner keeps the plain day. */
+  function defaultColours(band) {
+    if (band >= 4) return ['more', 'most', 'extreme'];
+    if (band === 3) return ['more', 'most'];
+    if (band === 2) return ['more'];
+    return null;
+  }
+
   function travel(M, from, to, t, avoid, prefer, preferAt) {
     if (from === to) return {minutes: 0, moves: []};
     var tc = M.__tc || (M.__tc = {});
@@ -207,6 +219,9 @@
            bottom of the mountain has no snow and the gondola is the way off) */
         if (((D().pods || {})[pid] || {}).down && !dlOK(M, pid)) return;
         if (M._noLift && pid === M._noLift) return;
+        /* Little Eagle, Gopher Hill and the carpets are not a way round the
+           mountain for anyone past a beginner */
+        if (M.band >= 2 && D().ops.beginner_only_lifts.indexOf(pid) >= 0) return;
         /* A LIFT THAT IS NOT OPEN YET IS A WAIT, NOT A DEAD END. Asked to
            start at 8:30 from Golden Peak, every way up the mountain was
            "impossible" until the chairs opened, so whole areas (the front
@@ -348,6 +363,11 @@
       /* THE COLOURS HE ASKED FOR PICK THE LAP. On a blues-and-blacks day the
          laps with his colours go first, and with blacks asked for a black
          lap outranks a blue one; then the usual order. */
+      if (M._hasFav) {
+        var fa = a.runs.some(function (x) { return M._fav[x]; }) ? 1 : 0;
+        var fb = b.runs.some(function (x) { return M._fav[x]; }) ? 1 : 0;
+        if (fa !== fb) return fb - fa;
+      }
       if (M.wantDiff) {
         var ca = Math.round((M.wantedShare(a.runs) - 0.5 * M.blueTax(a.runs)) * 4);
         var cb = Math.round((M.wantedShare(b.runs) - 0.5 * M.blueTax(b.runs)) * 4);
@@ -727,8 +747,15 @@
                             lapLifts: req.lapLifts || [],
                             wantRuns: req.wantRuns || [],
                             groomedRuns: req.groomedRuns || [],
-                            wantDiff: req.wantDiff || null, noRoads: !!req.noRoads});
+                            wantDiff: req.wantDiff || defaultColours(req.band || 4), noRoads: !!req.noRoads});
     M._dl = req.download || null;
+    /* RUNS HE NAMED ("more Northstar runs"). A lap preference and a reward in
+       the day's score, nothing more: they do not reroute every trip across
+       the mountain, which is what treating them as a style did, and that
+       cost the lunch time and, in the end, the Northstar laps themselves. */
+    M._fav = {};
+    (req.favRuns || []).forEach(function (r) { M._fav[r] = 1; });
+    M._hasFav = (req.favRuns || []).length > 0;
     var t0 = mins(req.startTime || '08:30');
     var start = C.place(req.start), finish = C.place(req.finish || req.start);
     var pins = {lunch: null, lunchMin: req.lunchMin || 40, stops: []};
@@ -767,7 +794,7 @@
        Riva Catwalk or Lion's Way, which is exactly the long flat way down he
        does not want. It still carries him up from the village whenever the
        day needs it; it just is not swept as a chair to lap. */
-    if (req.wantDiff || req.noRoads) delete liftSet.p1;
+    if (M.wantDiff || req.noRoads) delete liftSet.p1;
     (req.closedLifts || []).forEach(function (p) { delete liftSet[p]; });
     Object.keys(liftSet).forEach(function (p) { if (!D().pods[p]) delete liftSet[p]; });
     // a pinned venue drags its carrier lift into the day even when the area it
@@ -788,7 +815,7 @@
     var SKIPAREA = '__skip__';
     /* (turned off: with nothing rewarding the skiing itself, leaving areas
        out always looked cheaper, and a whole day collapsed onto two chairs) */
-    if (req.allowSkip && (M.wantDiff || M.noRoads)) names.forEach(function (a) { perms[a] = perms[a].concat([SKIPAREA]); });
+    if (req.allowSkip !== false && (M.wantDiff || M.noRoads)) names.forEach(function (a) { perms[a] = perms[a].concat([SKIPAREA]); });
     if (!names.length) return null;
     // A SKI-TO LUNCH IS A STEP THE SWEEP ORDERS, not a coincidence. Two Elk
     // hangs off a lift, so pinning it pins #14. A village base hangs off
@@ -870,7 +897,19 @@
                  on his colours */
               if (M.wantDiff || M.noRoads) {
                 w.rows.forEach(function (rr) {
-                  if (rr.kind === 'ski' && rr.runs) pen += M.unwantedMi(rr.runs) * 25;
+                  if (rr.kind === 'ski' && rr.runs) {
+                    pen += M.unwantedMi(rr.runs) * 25;
+                    /* and the skiing he asked for counts FOR the day: every mile of
+                       it, a black double when blacks were asked for. With only
+                       costs and no reward, the sweep could not tell a pod full of
+                       blacks from a lift ridden once to tick it off. */
+                    pen -= M.goodMi(rr.runs) * (+(req.goodW || 6));
+                  }
+                });
+              }
+              if (M._hasFav) {
+                w.rows.forEach(function (rr) {
+                  if (rr.kind === 'ski' && rr.runs && rr.runs.some(function (x) { return M._fav[x]; })) pen -= 12;
                 });
               }
               (nxt[nm] = nxt[nm] || {});
