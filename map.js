@@ -1,4 +1,4 @@
-/* SKOPE map B109 */
+/* SKOPE map B110 */
 /*
   THE LIVE MAP. Faces the way you are going, zoomed in, with the dot and the
   line ahead of you, the way a maps app does.
@@ -238,7 +238,7 @@
   /* THE PLAN, DRAWN. The route source was being created and then never given
      anything, so this screen was satellite and a dot and nothing else. The
      day's runs are pulled out of the map file by name and laid down in order. */
-  var BUILD = "B109";          /* kept in step with line 1 by the build check */
+  var BUILD = "B110";          /* kept in step with line 1 by the build check */
   var CUTS = null;            /* the locked cut point for each transition */
   var RUNOUT = null;          /* the shared bottom line into a lift base */
   var LIFTEND = null;         /* which end of each lift is the base */
@@ -497,6 +497,17 @@
         for (var a = 0; a < 2 && !touch; a++)
           for (var b = 0; b < 2 && !touch; b++)
             if (d2(le[a], ie[b]) < 45 * 45) touch = true;
+        /* B121: A PIECE THAT BRANCHES OFF THE MIDDLE OF ANOTHER TOUCHES IT.
+           Hunky Dory's lower piece starts halfway down its main piece, and
+           only end-to-end meetings counted, so the main piece could never be
+           reached and the run was drawn with a 460 m hole in it. A piece whose
+           end lies on the other line (within 12 m) joins it there. */
+        if (!touch) {
+          for (var a2 = 0; a2 < 2 && !touch; a2++) {
+            if (nearOn(geo[i], le[a2]).dist < 12 * 12) touch = true;
+            else if (nearOn(geo[last], ie[a2]).dist < 12 * 12) touch = true;
+          }
+        }
         if (!touch) continue;
         var next = path.concat([i]);
         if (i === to) return next;
@@ -504,6 +515,20 @@
       }
     }
     return null;                      /* the pieces do not actually join up */
+  }
+
+  /* B121: where two pieces of one run meet: end to end, or one's end on the
+     other's middle. Returned as a point, so each piece can be cut there. */
+  function joinPt(A, B) {
+    var ea = endsOf(A), eb = endsOf(B), best = null, bd = Infinity;
+    for (var a = 0; a < 2; a++) for (var b = 0; b < 2; b++) {
+      var dd = d2(ea[a], eb[b]); if (dd < bd) { bd = dd; best = eb[b]; }
+    }
+    for (var c = 0; c < 2; c++) {
+      var n1 = nearOn(A, eb[c]); if (n1.dist < bd) { bd = n1.dist; best = eb[c]; }
+      var n2 = nearOn(B, ea[c]); if (n2.dist < bd) { bd = n2.dist; best = n2.pt; }
+    }
+    return best;
   }
 
   /* the end of a line furthest from a given position, for the first/last step */
@@ -1383,16 +1408,18 @@
         ch.forEach(function (p, k) {
           var ln = st.geo[p];
           if (k === 0) {
-            var n2 = st.geo[ch[1]];
-            var e1 = nearOn(ln, n2[0]), e2 = nearOn(ln, n2[n2.length - 1]);
-            var cu = sliceLine(ln, ePos, e1.dist <= e2.dist ? e1 : e2);
+            var cu = sliceLine(ln, ePos, nearOn(ln, joinPt(ln, st.geo[ch[1]])));
             if (cu) st.lines.push(cu);
           } else if (k === ch.length - 1) {
-            var pv = st.geo[ch[k - 1]];
-            var s1 = nearOn(ln, pv[0]), s2 = nearOn(ln, pv[pv.length - 1]);
-            var cu2 = sliceLine(ln, s1.dist <= s2.dist ? s1 : s2, xPos);
+            var cu2 = sliceLine(ln, nearOn(ln, joinPt(ln, st.geo[ch[k - 1]])), xPos);
             if (cu2) st.lines.push(cu2);
-          } else st.lines.push(ln);
+          } else {
+            /* a middle piece is cut at both meeting points too, so a branch
+               off its middle does not drag the whole piece along */
+            var cu3 = sliceLine(ln, nearOn(ln, joinPt(ln, st.geo[ch[k - 1]])),
+                                    nearOn(ln, joinPt(ln, st.geo[ch[k + 1]])));
+            st.lines.push(cu3 || ln);
+          }
         });
       } else if (xP !== null) {
         st.lines.push(sliceLine(st.geo[xP], farEnd(st.geo[xP], xPos), xPos) || st.geo[xP]);

@@ -1,4 +1,4 @@
-/* SKOPE parse R7 - named colours ("blues and blacks") become what the day is made of; "no catwalks"; plus R6 breaks - 2026-12-18 */
+/* SKOPE parse R8 - reads "starting at" and "finishing at"; R7 - named colours ("blues and blacks") become what the day is made of; "no catwalks"; plus R6 breaks - 2026-12-18 */
 /*
   WHAT HE TYPED, TURNED INTO A REQUEST.
 
@@ -161,12 +161,16 @@
         break;
       }
     }
-    var fromM = t.match(/\b(from|start(ing)? (at|from|in)?|first chair (at|from|in)?)\s+([a-z' ]{3,20})/);
+    /* the place is the LAST group; this read group 4 (an empty one), so a
+       start written as "starting at golden peak" only worked by luck */
+    var fromM = t.match(/\b(?:from|start(?:ing|s)?(?:\s+(?:at|from|in|out at|off at))?|first chair(?:\s+(?:at|from|in))?)\s+([a-z' ]{3,20})/);
     if (fromM) {
-      BASES.forEach(function (b) { if (b[0].test(fromM[4])) req.start = b[1]; });
+      BASES.forEach(function (b) { if (b[0].test(fromM[1])) req.start = b[1]; });
     }
     if (!req.start && found.length) req.start = found[0].name;
-    var endM = t.match(/\b(end|finish|done|back)\s+(at|in|up (at|in))?\s*([a-z' ]{3,20})/);
+    /* "finishing at vail village", "ending in Lionshead": the -ing forms were
+       never read, so his day planned itself back to where it started */
+    var endM = t.match(/\b(end(?:ing|s)?|finish(?:ing|es)?|done|back|wrap(?:ping)? up)\s+(at|in|up (at|in))?\s*([a-z' ]{3,20})/);
     if (endM) BASES.forEach(function (b) { if (b[0].test(endM[4])) req.finish = b[1]; });
 
     // the clock

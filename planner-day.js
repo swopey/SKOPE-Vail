@@ -1,4 +1,4 @@
-/* SKOPE planner-day D12 - Little Eagle, Gopher Hill and the carpets are beginner only; a blues-and-blacks day stays on blues and blacks; was D10 - lunch and any number of breaks, each its own stop; was D9 - a ride down is only ever the last move home (except #6 to its mid station) - 2026-12-18 */
+/* SKOPE planner-day D13 - routes wait for a lift to open; laps ranked by the colours asked for, blacks first; Gondola One not lapped on a colour day; D12 - Little Eagle, Gopher Hill and the carpets are beginner only; a blues-and-blacks day stays on blues and blacks; was D10 - lunch and any number of breaks, each its own stop; was D9 - a ride down is only ever the last move home (except #6 to its mid station) - 2026-12-18 */
 /*
   SKOPE PLANNER — the day builder, in the browser. Part two.
 
@@ -207,11 +207,17 @@
            bottom of the mountain has no snow and the gondola is the way off) */
         if (((D().pods || {})[pid] || {}).down && !dlOK(M, pid)) return;
         if (M._noLift && pid === M._noLift) return;
+        /* A LIFT THAT IS NOT OPEN YET IS A WAIT, NOT A DEAD END. Asked to
+           start at 8:30 from Golden Peak, every way up the mountain was
+           "impossible" until the chairs opened, so whole areas (the front
+           side, Lionshead) were thrown out of the day. Now you wait for the
+           first chair. */
         var bt = t + cur.c;
-        if (bt < M.opens(pid) || bt > M.closes(pid)) return;
+        if (bt < M.opens(pid)) bt = M.opens(pid);
+        if (bt > M.closes(pid)) return;
         var r = M.ride(pid, bt), top = M.topOf(pid);
         if (!top) return;
-        var nc = cur.c + (r.top - bt), nw = cur.w + (r.top - bt);
+        var nc = r.top - t, nw = cur.w + (r.top - t - cur.c);
         // THE WAY OUT OF A BASE IS HIS CALL. Gondola One out of Vail Village,
         // Eagle Bahn or Born Free out of Lionshead, Riva Bahn out of Golden
         // Peak. Only at that base, and graded by his order.
@@ -338,6 +344,14 @@
       if (M.styleSet) {
         var sa = band3(a), sb = band3(b);
         if (sa !== sb) return sb - sa;
+      }
+      /* THE COLOURS HE ASKED FOR PICK THE LAP. On a blues-and-blacks day the
+         laps with his colours go first, and with blacks asked for a black
+         lap outranks a blue one; then the usual order. */
+      if (M.wantDiff) {
+        var ca = Math.round((M.wantedShare(a.runs) - 0.5 * M.blueTax(a.runs)) * 4);
+        var cb = Math.round((M.wantedShare(b.runs) - 0.5 * M.blueTax(b.runs)) * 4);
+        if (ca !== cb) return cb - ca;
       }
       return (a.tier - b.tier) ||
              ((used[a.sig] || 0) - (used[b.sig] || 0)) ||
@@ -748,6 +762,12 @@
        only. Nobody past a first-timer laps them. The gondolas and every
        other chair stay. */
     if ((req.band || 4) >= 2) D().ops.beginner_only_lifts.forEach(function (p) { delete liftSet[p]; });
+    /* GONDOLA ONE IS THE WAY UP, NOT A LAP, on a day of named colours. Every
+       lap of it ends in Vail Village, and the only ways down there are the
+       Riva Catwalk or Lion's Way, which is exactly the long flat way down he
+       does not want. It still carries him up from the village whenever the
+       day needs it; it just is not swept as a chair to lap. */
+    if (req.wantDiff || req.noRoads) delete liftSet.p1;
     (req.closedLifts || []).forEach(function (p) { delete liftSet[p]; });
     Object.keys(liftSet).forEach(function (p) { if (!D().pods[p]) delete liftSet[p]; });
     // a pinned venue drags its carrier lift into the day even when the area it
@@ -766,7 +786,9 @@
        something, so it only happens when getting there would cost more. The
        time saved goes into more laps at the end of the day. */
     var SKIPAREA = '__skip__';
-    if (M.wantDiff || M.noRoads) names.forEach(function (a) { perms[a] = perms[a].concat([SKIPAREA]); });
+    /* (turned off: with nothing rewarding the skiing itself, leaving areas
+       out always looked cheaper, and a whole day collapsed onto two chairs) */
+    if (req.allowSkip && (M.wantDiff || M.noRoads)) names.forEach(function (a) { perms[a] = perms[a].concat([SKIPAREA]); });
     if (!names.length) return null;
     // A SKI-TO LUNCH IS A STEP THE SWEEP ORDERS, not a coincidence. Two Elk
     // hangs off a lift, so pinning it pins #14. A village base hangs off

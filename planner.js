@@ -1,4 +1,4 @@
-/* SKOPE planner P16 - a day of named colours leans away from greens and cat tracks; P15 styles are vocabulary, not a menu */
+/* SKOPE planner P17 - one run with a different opener is one lap; blacks win over blues when both asked; P16 - a day of named colours leans away from greens and cat tracks; P15 styles are vocabulary, not a menu */
 /*
   SKOPE PLANNER — the day builder, in the browser.
 
@@ -431,7 +431,7 @@
           for (var w2 = 0; w2 < NL2.length; w2++)
             if (NL2[w2][0] === last && NL2[w2][1] === first) return;
         }
-        var extra = lean ? L.minutes * 2.5 * unwantedShare(L.runs, self.wantDiff, self.noRoads) : 0;
+        var extra = lean ? L.minutes * (2.5 * unwantedShare(L.runs, self.wantDiff, self.noRoads) + 0.8 * self.blueTax(L.runs)) : 0;
         pq.push({c: cur.c + L.minutes + extra, m: cur.m + L.minutes, nodes: cur.nodes.concat([L.to]),
                  runs: cur.runs.concat(L.runs)});
       });
@@ -459,6 +459,20 @@
       if (isRoad ? (want || noRoads) : (want && want.indexOf(d) < 0)) bad += first(D.len_mi, r, null) || 0.3;
     });
     return bad;
+  };
+  /* "BLUES AND BLACKS" WAS COMING BACK ALMOST ALL BLUE, because a blue is
+     usually the quicker way to the same chair and nothing said otherwise.
+     When blacks were asked for, a blue costs a little more than a black, so
+     where both go the same way the black wins, and the day is a real mix. */
+  Mountain.prototype.blueTax = function (runs) {
+    var w = this.wantDiff;
+    if (!w || w.indexOf('most') < 0 || w.indexOf('more') < 0) return 0;
+    var tot = 0, blue = 0;
+    (runs || []).forEach(function (r) {
+      var mi = first(D.len_mi, r, null) || 0.3, d = diffOf(r);
+      tot += mi; if (d === 'more') blue += mi;
+    });
+    return tot ? blue / tot : 0;
   };
   Mountain.prototype.wantedShare = function (runs) {
     return 1 - unwantedShare(runs, this.wantDiff, this.noRoads);
@@ -500,6 +514,8 @@
     if (this.wantDiff || this.noRoads) {
       var us = unwantedShare(runs, this.wantDiff, this.noRoads);
       if (us > 0) { cost += us * leg.minutes * 2.5; fired.push('not the skiing asked for'); }
+      var bt = this.blueTax(runs);
+      if (bt > 0) cost += bt * leg.minutes * 0.8;
     }
     var rs = roadShare(runs);
     if (rs > 0) {
@@ -672,8 +688,34 @@
       if (seen[sig]) continue;
       seen[sig] = 1;
       var pc = this.pace(p.runs, p.minutes);
-      out.push({minutes: pc.minutes + Math.max(0, p.runs.length - 1) * D.ops.buffer.stop * this.stopScale(),
-                base: p.minutes, runs: p.runs, sig: sig});
+      /* ONE RUN, ONE LAP. "Timberline Catwalk > Northwoods > Flap Jack" and
+         "Yeti's Face > Timberline Catwalk > Northwoods > Flap Jack" are the
+         same run with a different first piece, so they were offered as two
+         laps. When one is the other plus an opener, only one is kept: the
+         one that fits the skier. Past a beginner that is the version with
+         the real skiing in it (Yeti's Face), not the cat track. */
+      var self2 = this, clash = -1;
+      for (var j = 0; j < out.length; j++) {
+        var a = out[j].runs, b = p.runs, sh = a.length < b.length ? a : b, lo = a.length < b.length ? b : a;
+        if (sh.join('>') === lo.slice(lo.length - sh.length).join('>')) { clash = j; break; }
+      }
+      var item = {minutes: pc.minutes + Math.max(0, p.runs.length - 1) * D.ops.buffer.stop * this.stopScale(),
+                  base: p.minutes, runs: p.runs, sig: sig};
+      if (clash >= 0) {
+        var flat = function (runs) {
+          var t = 0, f = 0;
+          runs.forEach(function (r) {
+            var w = first(D.len_mi, r, null) || 0.3, d = diffOf(r);
+            t += w; if (ROAD[d] || d === 'easiest') f += w;
+          });
+          return t ? f / t : 0;
+        };
+        var old = out[clash];
+        var better = (self2.band >= 2) ? (flat(item.runs) < flat(old.runs)) : (flat(item.runs) > flat(old.runs));
+        if (better) out[clash] = item;
+        continue;
+      }
+      out.push(item);
     }
     this.cache[ck] = out;
     return out;
