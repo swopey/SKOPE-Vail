@@ -1,4 +1,4 @@
-/* SKOPE map B110 */
+/* SKOPE map B122 */
 /*
   THE LIVE MAP. Faces the way you are going, zoomed in, with the dot and the
   line ahead of you, the way a maps app does.
@@ -238,7 +238,7 @@
   /* THE PLAN, DRAWN. The route source was being created and then never given
      anything, so this screen was satellite and a dot and nothing else. The
      day's runs are pulled out of the map file by name and laid down in order. */
-  var BUILD = "B110";          /* kept in step with line 1 by the build check */
+  var BUILD = "B122";          /* kept in step with line 1 by the build check */
   var CUTS = null;            /* the locked cut point for each transition */
   var RUNOUT = null;          /* the shared bottom line into a lift base */
   var LIFTEND = null;         /* which end of each lift is the base */
@@ -397,6 +397,28 @@
     return {t: t, pt: [ax + vx * t, ay + vy * t]};
   }
   /* where on this line does p sit: which segment, how far along, how far off */
+  /* B122: does point p meet this walk in its second half, the stretch into
+     the chair, rather than its first half, the walk away from the lift it
+     starts at? (Swingsville comes in on the last stretch of Bottom of #3 and
+     keeps it; Mid-Vail Express is nearest its start, at the Gondola One
+     unload, and does not.) */
+  function latePart(line, fromPod, p) {
+    var top = null;
+    (LINES && LINES.features || []).forEach(function (f) {
+      var pr = f.properties || {}, g = f.geometry;
+      if (pr.k === 'lift' && pr.pod === fromPod && g && g.coordinates && g.coordinates.length > 1) top = g.coordinates[g.coordinates.length - 1];
+    });
+    if (!top) return true;
+    var L = line.slice();
+    if (d2(L[L.length - 1], top) < d2(L[0], top)) L.reverse();
+    var at = nearOn(L, p), tot = 0, upto = 0, i;
+    for (i = 0; i < L.length - 1; i++) {
+      var seg = Math.sqrt(d2(L[i], L[i + 1]));
+      if (i < at.i) upto += seg; else if (i === at.i) upto += seg * at.t;
+      tot += seg;
+    }
+    return tot > 0 && upto / tot >= 0.5;
+  }
   function nearOn(line, p) {
     var best = {i: 0, t: 0, dist: Infinity, pt: line[0]};
     for (var i = 0; i < line.length - 1; i++) {
@@ -1568,6 +1590,18 @@
          lines. Keep the single piece that comes closest to the run this
          step actually skis, and leave the others for the steps they
          belong to. */
+      /* the lift whose TOP one end of this piece sits at, other than the
+         chair it leads to (his walks off one chair to the next) */
+      function walkOffTop(line, toPod) {
+        var hit = null;
+        LINES.features.forEach(function (f) {
+          var pr = f.properties || {}, g = f.geometry;
+          if (hit || pr.k !== 'lift' || !pr.pod || pr.pod === toPod || !g || !g.coordinates || g.coordinates.length < 2) return;
+          var top = g.coordinates[g.coordinates.length - 1];
+          if (Math.sqrt(d2(line[0], top)) <= 45 || Math.sqrt(d2(line[line.length - 1], top)) <= 45) hit = pr.pod;
+        });
+        return hit;
+      }
       function bestTip(list, own, runName) {
         var named = [], loose = [];
         list.forEach(function (t) {
@@ -1756,7 +1790,24 @@
       }
       /* running out to the chair */
       if (nx && nx.kind === 'lift' && tipBy[nx.key] && tipBy[nx.key].Bottom.length) {
-        var fitB = bestTip(tipBy[nx.key].Bottom, st.lines[0], st.key);
+        /* B122: A WALK OFF ANOTHER CHAIR IS ONLY FOR COMING OFF THAT CHAIR.
+           His Bottom of #3 starts at the Gondola One unload: it is the walk
+           from Gondola One across to Wildwood, and it is the only one of his
+           Bottom-of pieces that sets off from another lift's top. Coming in
+           on Mid-Vail Express it was still welded on, so the step jumped
+           north onto that walk and bent round: the red he drew on step 7.
+           Such a piece is now used only when the step before was that lift;
+           off a run, the run carries on along Overeasy, his green. Every
+           other Bottom-of piece is untouched. */
+        var prevPid = prev && prev.kind === 'lift' ? prev.key : null;
+        var ownL = st.lines[0], endPt = ownL && ownL.length ? ownL[ownL.length - 1] : null;
+        var bottoms = tipBy[nx.key].Bottom.filter(function (t) {
+          var from = walkOffTop(t.line, nx.key);
+          /* a run that comes down onto his walk and ends on it (Swingsville
+             into Wildwood) still takes its last stretch in */
+          return !from || from === prevPid || (endPt && latePart(t.line, from, endPt));
+        });
+        var fitB = bottoms.length ? bestTip(bottoms, st.lines[0], st.key) : [];
         if (fitB.length) {
           st.lines[0] = weld(stitch(st.lines[0], fitB[0], false), fitB[0], false);
           bridged[i] = 1;
@@ -2128,6 +2179,22 @@
          a join are lifts, the join is the direct line between the two
          terminals or it is nothing at all. */
       var liftToLift = (sA.kind === 'lift' && sB.kind === 'lift');
+      function walkOff(line) {
+        var own = null, hit = null;
+        LINES.features.forEach(function (f) {
+          var pr = f.properties || {}, g = f.geometry;
+          if (pr.k !== 'lift' || !pr.pod || !g || !g.coordinates || g.coordinates.length < 2) return;
+          var c = g.coordinates, base = c[0], top = c[c.length - 1];
+          if (Math.sqrt(d2(line[line.length - 1], base)) <= 45 || Math.sqrt(d2(line[0], base)) <= 45) own = pr.pod;
+        });
+        LINES.features.forEach(function (f) {
+          var pr = f.properties || {}, g = f.geometry;
+          if (hit || pr.k !== 'lift' || !pr.pod || pr.pod === own || !g || !g.coordinates || g.coordinates.length < 2) return;
+          var top = g.coordinates[g.coordinates.length - 1];
+          if (Math.sqrt(d2(line[0], top)) <= 45 || Math.sqrt(d2(line[line.length - 1], top)) <= 45) hit = pr.pod;
+        });
+        return hit;
+      }
       var bridge = null, bbest = Infinity, bEnds = null;
       if (!liftToLift) LINES.features.forEach(function (f) {
         var pr = f.properties || {}, g2 = f.geometry;
@@ -2179,6 +2246,10 @@
            Boy, they land within 5 m. So one of his lines drawn for another
            step only counts if it actually reaches the run, within 25 m. */
         if (!mine && /\s>\s/.test(pr.n || '') && db > 25) return;
+        /* B122: his walk off one chair (Bottom of #3, from the Gondola One
+           unload) joins only a step that is coming off that chair */
+        if (/^Bottom of #/.test(pr.n || '') && walkOff(l) && !(sA.kind === 'lift' && sA.key === walkOff(l)) &&
+            !latePart(l, walkOff(l), pA)) return;
         var lim = mine ? 220 : ((sA.kind === 'lift' || sB.kind === 'lift') ? 80 : 55);
         if (da > lim || db > lim) return;
         var cut = sliceLine(l, na, nb);

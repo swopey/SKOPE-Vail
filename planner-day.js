@@ -1303,7 +1303,7 @@
       if (over.length) bad.push('above the ceiling at ' + hhmm(r.at) + ': ' + over.join(', '));
     });
     var seen = seenPaths(plan.rows);
-    for (var k in seen) if (seen[k] > 3) bad.push(seen[k] + ' repeats of ' + k.split('>').join(' / '));
+    for (var k in seen) if (seen[k] > (req && req.repeatCap > 3 ? req.repeatCap : 3)) bad.push(seen[k] + ' repeats of ' + k.split('>').join(' / '));
     if (req.lunch) {
       var want = mins(req.lunch[1]), got = plan.lunchAt;
       if (got === null || got === undefined) bad.push('lunch at ' + req.lunch[0] + ' never happened');
@@ -1905,7 +1905,14 @@
       }
       if (g.lifts) r2.lapLifts = (r2.lapLifts || []).concat(g.lifts);
       if (g.lifts && g.lifts.indexOf('p20') >= 0) r2.keepBonus = ['p20'];
-      if (g.count) { r2.lapLifts = (r2.lapLifts || []).concat([g.count.pid]); r2.liftCapOverride = {}; r2.liftCapOverride[g.count.pid] = g.count.n + 2; }
+      if (g.count) {
+        r2.lapLifts = (r2.lapLifts || []).concat([g.count.pid]); r2.liftCapOverride = {}; r2.liftCapOverride[g.count.pid] = g.count.n + 2;
+        /* twelve rides on a chair with three ways down cannot keep to three of
+           each, so a counter challenge spreads them as evenly as it can */
+        var MC = new C.Mountain({band: r2.band || 4, season: r2.season || 'late', closedLifts: r2.closedLifts || [], closedRuns: r2.closedRuns || []});
+        var nl = (MC.lapLines(MC.topOf(g.count.pid), MC.boardOf[g.count.pid], 25) || []).length || 1;
+        r2.repeatCap = Math.max(3, Math.ceil(g.count.n / nl));
+      }
       /* ROOM FOR THE GOAL. A full day has no spare minutes, so if the goal
          will not fit into the day as built, the day is built again ending
          half an hour earlier (then an hour, then an hour and a half) and the

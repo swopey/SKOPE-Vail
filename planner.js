@@ -688,12 +688,34 @@
   // A LAP IS NOT ONE LINE. "A lap is the top 5 fastest ways back to that lift,
   // per lift." Asking for the single best chain makes every lap identical,
   // which is how three Boomers in a row happened.
+  /* RUNS THAT ARE ONLY A WAY SOMEWHERE. Whiskey Jack off the top of #14
+     feeds straight into Sun Up Bowl and onto Sleepytime Road; in his words
+     it is "primarily used to get you to Sun Up Bowl or the back bowls", so
+     it is not worth skiing as a Sourdough lap. Still used to get there. */
+  var ACCESS_ONLY = {'Whiskey Jack (top of 14)': 1};
+  function ACCESS_ONLY_HIT(runs) { return runs.some(function (r) { return ACCESS_ONLY[r]; }); }
+  /* the run a line is named for: the base name with the most length that
+     is not a cat track or road */
+  /* the line with its greens and cat tracks taken out: "Ramshorn" and
+     "Ramshorn > The Meadows" are both just Ramshorn, while "Lost Boy >
+     Wildcard" and "Lost Boy > Dealer's Choice" stay two different laps */
+  function mainOf(runs) {
+    var core = [];
+    runs.forEach(function (r) {
+      var d = diffOf(r);
+      if (ROAD[d] || d === 'easiest') return;
+      if (core[core.length - 1] !== r) core.push(r);
+    });
+    return core.length ? core.join('>') : null;
+  }
   Mountain.prototype.lapLines = function (top, base, k) {
     k = k || 5;
     var ck = 'L' + top + '>' + base + '|' + k;
     if (ck in this.cache) return this.cache[ck];
     var scored = this.pick(this.skiPaths(top, base, 60), base, [], top);
     var out = [], seen = {};
+    /* a line that needs an access-only run is a lap only if there is no other */
+    var allAccess = scored.every(function (x) { return !x.p.runs.length || ACCESS_ONLY_HIT(x.p.runs); });
     for (var i = 0; i < scored.length && out.length < k; i++) {
       var p = scored[i].p;
       if (!p.runs.length) continue;
@@ -715,10 +737,19 @@
          laps. When one is the other plus an opener, only one is kept: the
          one that fits the skier. Past a beginner that is the version with
          the real skiing in it (Yeti's Face), not the cat track. */
-      var self2 = this, clash = -1;
+      /* ...and the same goes for the way OUT of a run. "Ramshorn" and
+         "Ramshorn > The Meadows" are one lap: the Meadows wrap at the bottom
+         is the beginner's way round, as he put it, another Yeti's Face and
+         Timberline case. So two lines are one lap when the run they are
+         named for (the biggest stretch that is not a cat track) is the same
+         run once the greens and cat tracks are set aside. Past a beginner
+         the direct one is kept; a beginner gets the wrap. */
+      if (ACCESS_ONLY_HIT(p.runs) && !allAccess) continue;
+      var self2 = this, clash = -1, mainB = mainOf(p.runs);
       for (var j = 0; j < out.length; j++) {
         var a = out[j].runs, b = p.runs, sh = a.length < b.length ? a : b, lo = a.length < b.length ? b : a;
         if (sh.join('>') === lo.slice(lo.length - sh.length).join('>')) { clash = j; break; }
+        if (mainB && mainOf(a) === mainB) { clash = j; break; }
       }
       var item = {minutes: pc.minutes + Math.max(0, p.runs.length - 1) * D.ops.buffer.stop * this.stopScale(),
                   base: p.minutes, runs: p.runs, sig: sig};
