@@ -213,8 +213,8 @@
             pm0 = pc.minutes + Math.max(0, L.runs.length - 1) * D().ops.buffer.stop * M.stopScale();
             lw0 = lean ? pm0 * 2.5 * (1 - M.wantedShare(L.runs)) : 0;
             av0 = (M._avoid && L.runs.some(function (x) { return M._avoid[x]; })) ? 60 : 0;
-            /* never the default way across: a lift line has to save real time */
-            if (cappedLiftLine(L.runs, M)) av0 += 15;
+            /* never the way across: there is always a real run to the next chair (his rule, 2026-12-19); a lift line is only used if there is truly no other way */
+            if (cappedLiftLine(L.runs, M)) av0 += 60;
           }
           ec = L.__ec = {M: M, ok: okc, pm: pm0, lw: lw0, av: av0};
         }

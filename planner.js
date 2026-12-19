@@ -530,6 +530,22 @@
       if (bt > 0) cost += bt * leg.minutes * 0.8;
     }
     if (this._avoid) runs.forEach(function (r) { if (this._avoid[r]) { cost += 60; fired.push('taken out: ' + r); } }, this);
+    /* A LIFT LINE IS NEVER THE WAY SOMEWHERE. His rule (2026-12-19): "It's
+       not required to take the lift line", there is always a real run to the
+       next chair. So when the planner is only getting from A to B (off a
+       lunch stop, across to the next chair), a line under a lift goes last.
+       His natural ones are exempt: Chair 11 Line off the Rims, Chair 10 Line
+       after Highline, Pete's on a powder day, Chair 15 Line, and any he names.
+       Laps on lift lines are counted separately (two a day). */
+    for (var li = 0; li < runs.length; li++) {
+      var lm = /^(?:Chair|Carpet) (\d+) Line/.exec(runs[li]);
+      if (!lm) continue;
+      var lp = runs[li - 1] || '';
+      if ((lm[1] === '11' && /^(N\.|S\.) Rim$/.test(lp)) || (lm[1] === '10' && /^Highline/.test(lp)) ||
+          (lm[1] === '39' && this._powder) || lm[1] === '15' || (this._fav && this._fav[runs[li]])) continue;
+      cost += 60; fired.push('lift line, not a way across: ' + runs[li]);
+      break;
+    }
     var rs = roadShare(runs);
     if (rs > 0) {
       var mult = (userVal('taste', 'USER-04', 'road_weight_multiplier')) || 1.5;
