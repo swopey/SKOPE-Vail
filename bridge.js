@@ -1,4 +1,4 @@
-/* SKOPE bridge A19 - a follow-up changes the last day; named runs are wanted; A18 - passes the colours asked for to the planner; asks lunch and breaks; shows breaks - 2026-12-18 */
+/* SKOPE bridge A25 - group days that split and meet, getting there and home; A24 - his challenges built into a day; A23 - running late, tired legs, take me home, closures rebuild the rest of the day; A22 - learns from changes, why-this and thumbs on each lap; A21 - swapping a run changes only that lap; A20 - "get rid of X", "skip Lionshead", "no Gondola One" take things out; A19 - a follow-up changes the last day; named runs are wanted; A18 - passes the colours asked for to the planner; asks lunch and breaks; shows breaks - 2026-12-18 */
 /*
   THE BRIDGE. His built screen on the outside, the real planner underneath.
 
@@ -18,7 +18,7 @@
   'use strict';
   var C, P, PR, READY = false, LAST = null, LIVE = null, DATA = null, TRAILS = null, PENDING = null, ASKED = false, LUNCHMISS = null, PENDDL = null, DLASKED = false;
   var FEEDT0 = Date.now(), LIVEIN = false, TRAILSIN = false, TRAILRAW = null, TRAILWHY = null;
-  var BUILDTAG = 'A19';
+  var BUILDTAG = 'A25';
   function FEEDSIN() { return LIVEIN && TRAILSIN; }
 
   var SYM = {e: '●', m: '■', b: '◆', x: '◆◆'};
@@ -97,7 +97,7 @@
     out.push('<div class="lap start"><div class="step base">' +
       "<i class='ta'><svg viewBox='0 0 24 24' fill='none' stroke='currentColor' stroke-width='2.6'><circle cx='12' cy='12' r='7.4'/><circle cx='12' cy='12' r='2.9' fill='currentColor' stroke='none'/></svg></i>" +
       '<b>' + esc(startName(plan)) + '</b></div></div>');
-    plan.rows.forEach(function (r) {
+    plan.rows.forEach(function (r, ri) {
       if (r.kind === 'lift') {
         lastLiftNum = (M.pod(r.pid).num || '').toString();
         out.push('<div class="lap"><div class="plate">' +
@@ -119,7 +119,7 @@
         // hang the runs off the lift row above, which is how he reads it: the
         // path belongs to the lift it delivers you to
         var prev = out.length - 1;
-        out[prev] = rows.join('') + out[prev];
+        out[prev] = '<div class="skg" data-ri="' + ri + '">' + rows.join('') + '</div>' + out[prev];
       } else if (r.kind === 'lunch') {
         out.push('<div class="lap"><div class="plate lunch">' +
           (r.stop === 'break' ? 'BREAK AT ' : '') + esc(r.venue.toUpperCase()) + ' <span>' + C.hhmm(r.at) + '</span></div></div>');
@@ -135,6 +135,9 @@
 
   function title(req, plan) {
     var a = req.areas || [];
+    if (req.goalName) return req.goalName;
+    if (req.groomFocus) return 'The Groom Report';
+    if (req.powder) return 'Fresh Tracks';
     if (a.indexOf('Blue Sky Basin') >= 0) return 'Every Bowl, One Day';
     if (a.indexOf('Sun Up & Sun Down') >= 0) return 'Over The Back';
     if (req.band <= 1) return 'First Turns';
@@ -226,6 +229,99 @@
     return s;
   }
 
+  /* ------------------------------------------------------- why this lap
+     Tap a descent and it says why it is there, in plain words, from the same
+     facts the planner used: what was asked for, what was learned, what was
+     groomed, the line at that chair at that hour, and where the day is
+     headed next. */
+  var THUP = "<svg viewBox='0 0 24 24' fill='none' stroke='currentColor' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'><path d='M7 10v11H4V10h3zM7 10l4-7c1.6 0 2.6 1.3 2.2 2.8L12.5 10H19a2 2 0 0 1 2 2.3l-1.2 7A2 2 0 0 1 17.8 21H7'/></svg>";
+  var THDN = "<svg viewBox='0 0 24 24' fill='none' stroke='currentColor' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'><path d='M7 14V3H4v11h3zM7 14l4 7c1.6 0 2.6-1.3 2.2-2.8L12.5 14H19a2 2 0 0 0 2-2.3l-1.2-7A2 2 0 0 0 17.8 3H7'/></svg>";
+  var DIFFWORD = {easiest: 'a green', more: 'a blue', most: 'a black', extreme: 'a double black', park: 'a park run'};
+  function whyRow(i) {
+    var plan = LAST.plan, req = LAST.req || {}, rows = plan.rows, r = rows[i], M = plan.M;
+    if (!r || !r.runs) return '';
+    var prev = rows[i - 1], next = null, nextStop = null, out = [], mr = mainRun(r.runs);
+    for (var j = i + 1; j < rows.length; j++) {
+      if (!next && rows[j].kind === 'lift') next = rows[j];
+      if (!nextStop && rows[j].kind === 'lunch') nextStop = rows[j];
+    }
+    var lap = prev && prev.kind === 'lift' && next && M.topOf(prev.pid) && M.boardOf[next.pid] === M.boardOf[prev.pid];
+    var fav = (req.favRuns || []).filter(function (x) { return r.runs.indexOf(x) >= 0; });
+    var liked = Object.keys(req.likeRuns || {}).filter(function (x) { return r.runs.indexOf(x) >= 0; });
+    var groomed = (req.groomedRuns || []).filter(function (x) { return r.runs.indexOf(x) >= 0 && String(DATA.runs[x] || '').indexOf('road') !== 0; });
+    if (fav.length) out.push('You asked for ' + baseOf(fav[0]) + '.');
+    else if (liked.length) out.push('You have kept ' + baseOf(liked[0]) + ' in your days before.');
+    var d = String(DATA.runs[mr] || ''), dw = DIFFWORD[d];
+    if (dw) {
+      var asked = req.wantDiff && req.wantDiff.indexOf(d) >= 0;
+      out.push(baseOf(mr) + ' is ' + dw + (asked ? ', one of the colours you asked for.' : '.'));
+    }
+    if (groomed.length) out.push((groomed.indexOf(mr) >= 0 ? baseOf(mr) : baseOf(groomed[0])) + ' was groomed last night.');
+    if (req.powder && !groomed.length && (d === 'most' || d === 'extreme')) out.push('Ungroomed, so it holds the fresh snow.');
+    if (lap && prev.queue != null) {
+      var q = Math.round(prev.queue);
+      out.push(q <= 2 ? M.liftName(prev.pid) + ' usually has almost no line at ' + C.hhmm(prev.at) + '.'
+                      : 'The line at ' + M.liftName(prev.pid) + ' runs about ' + q + ' minutes at ' + C.hhmm(prev.at) + ', shorter than most nearby.');
+    }
+    if (!lap && next) out.push('This is the way across to ' + M.liftName(next.pid) + '.');
+    else if (!next) out.push('This is the way home to ' + ((req.finish) || 'the base') + '.');
+    if (nextStop && nextStop.at - r.at < 40) out.push('It keeps you close to ' + nextStop.venue + ' for ' + (nextStop.stop === 'break' ? 'your break' : 'lunch') + ' at ' + C.hhmm(nextStop.at) + '.');
+    var k = r.runs.join('>'), n = 0, tot = 0;
+    rows.forEach(function (x, xi) { if (x.kind === 'ski' && x.runs && x.runs.join('>') === k) { tot++; if (xi <= i) n++; } });
+    if (tot > 1) out.push('Run ' + n + ' of ' + tot + ' on this line today.');
+    return out.slice(0, 4).join(' ');
+  }
+  function openWhy(g) {
+    var old = document.querySelector('.skwhy');
+    var same = old && old.previousElementSibling === g;
+    if (old) old.remove();
+    if (same) return;
+    var i = +g.getAttribute('data-ri');
+    var box = document.createElement('div');
+    box.className = 'skwhy';
+    box.innerHTML = esc(whyRow(i)) +
+      '<div class="tb"><button data-v="1">' + THUP + 'More like this</button>' +
+      '<button data-v="-1">' + THDN + 'Not for me</button></div>';
+    g.parentNode.insertBefore(box, g.nextSibling);
+    box.addEventListener('click', function (e) {
+      e.stopPropagation();
+      if (box.getAttribute('data-done')) return;
+      var b = e.target.closest('button');
+      if (!b) return;
+      box.setAttribute('data-done', '1');
+      var v = +b.getAttribute('data-v'), r = LAST.plan.rows[i], mr = baseOf(mainRun(r.runs));
+      learn('runs', mr, v);
+      var msg;
+      if (v > 0) {
+        b.classList.add('on');
+        msg = 'Got it. ' + mr + ' gets more laps on days like this.';
+      } else {
+        var bad = runsOfBase(mr);
+        var done = swapAt(i, function (L) { return !L.runs.some(function (x) { return bad.indexOf(x) >= 0; }); });
+        msg = done ? swapWords(done) + ' Pass on ' + mr + ' once more and I will leave it out of your days.'
+                   : 'Noted. There is no other way down this chair to the same spot, so it stays today. Pass on it once more and I will leave it out.';
+        var ans = document.getElementById('dayans');
+        if (ans && done) { ans.textContent = msg; reveal('dayans'); }
+      }
+      /* a swap redraws the list, so open the panel again on the new run */
+      if (!box.isConnected) {
+        var ng = document.querySelector('.skg[data-ri="' + i + '"]');
+        if (ng) { openWhy(ng); box = document.querySelector('.skwhy') || box; }
+      }
+      var ok = box.querySelector('.ok') || box.appendChild(document.createElement('div'));
+      ok.className = 'ok'; ok.textContent = msg;
+    });
+  }
+  function wireWhy() {
+    var lad = document.getElementById('dayladder');
+    if (!lad || lad.getAttribute('data-why')) return;
+    lad.setAttribute('data-why', '1');
+    lad.addEventListener('click', function (e) {
+      var g = e.target.closest('.skg');
+      if (g && LAST && LAST.plan) openWhy(g);
+    });
+  }
+
   function fill(plan, req, audit) {
     var M = plan.M;
     var lifts = plan.rows.filter(function (r) { return r.kind === 'lift'; }).length;
@@ -259,6 +355,7 @@
     if (lad) {
       var maprow = lad.querySelector('.maprow');
       lad.innerHTML = (maprow ? maprow.outerHTML : '') + ladder(plan);
+      wireWhy();
     }
   }
 
@@ -283,7 +380,20 @@
     if (document.getElementById('skope-ph-css')) return;
     var st = document.createElement('style');
     st.id = 'skope-ph-css';
-    st.textContent = '#fld:empty:before{content:attr(data-ph);opacity:.42;pointer-events:none}';
+    st.textContent = '#fld:empty:before{content:attr(data-ph);opacity:.42;pointer-events:none}' +
+      /* the runs of one descent sit in one tappable group; tapping it opens
+         a small panel under it with the reason and two thumbs. Nothing new
+         shows until he taps, and it uses the plate's own quiet look. */
+      '.skg{display:block;cursor:pointer;-webkit-tap-highlight-color:transparent}' +
+      '.skg>.step+.step{margin-top:7px}' +
+      '.skwhy{margin-top:7px;padding:11px 12px;border-radius:12px;background:#F6F5FB;border:1px solid rgba(46,42,68,.05);' +
+        'font-size:12.5px;line-height:1.4;color:#2E2A44}' +
+      '.skwhy .tb{display:flex;gap:8px;margin-top:9px}' +
+      '.skwhy button{flex:1;display:flex;align-items:center;justify-content:center;gap:6px;height:32px;border-radius:9px;' +
+        'border:1px solid rgba(46,42,68,.12);background:#fff;color:#2E2A44;font:inherit;font-size:12px;font-weight:700}' +
+      '.skwhy button svg{width:15px;height:15px}' +
+      '.skwhy button.on{background:#2E2A44;color:#fff;border-color:#2E2A44}' +
+      '.skwhy .ok{margin-top:8px;font-size:11.5px;opacity:.7}';
     document.head.appendChild(st);
   }
   function toPlaceholder(f) {
@@ -393,7 +503,97 @@
      Northstar top and bottom). A name that is also a lift, a base or a
      restaurant (Northwoods, Sourdough, Avanti) only counts as a run when it
      is followed by "run" or "runs". */
-  function namedRuns(text) {
+  /* ------------------------------------------------------------ learning
+     SKOPE LEARNS FROM WHAT HE CHANGES, SO IT STOPS HAVING TO ASK. Every
+     "get rid of", "more", swap, "no catwalks" and thumb is written down on
+     this phone, at most once per item per day. Twice on two different days
+     and it becomes the default: a run he keeps taking out stays out, a run
+     he keeps asking for gets laps, a chair he keeps dropping is dropped, and
+     "no catwalks" is assumed. Anything he says in the message itself always
+     wins over what was learned, and "forget X" takes it back. */
+  var LKEY = 'skope-learn', DAYID = String(Date.now());
+  function learnGet() { try { return JSON.parse(localStorage.getItem(LKEY) || '{}') || {}; } catch (e) { return {}; } }
+  function learnSet(o) { try { localStorage.setItem(LKEY, JSON.stringify(o)); } catch (e) {} }
+  function baseOf(run) { return String(run || '').replace(/\s*\(.*?\)\s*/g, ' ').replace(/\s+/g, ' ').trim(); }
+  function learn(kind, name, delta) {
+    if (!name) return;
+    var L = learnGet(); L[kind] = L[kind] || {};
+    var e = L[kind][name] || {s: 0, d: []}, tag = DAYID + (delta > 0 ? '+' : '-');
+    if (e.d.indexOf(tag) >= 0) return;
+    e.d.push(tag); if (e.d.length > 16) e.d = e.d.slice(-16);
+    e.s = Math.max(-4, Math.min(4, e.s + delta));
+    L[kind][name] = e; learnSet(L);
+  }
+  function learnFrom(text) {
+    try {
+      var seen = {};
+      namedRuns(dropPart(text), true).forEach(function (r) { var b = baseOf(r); if (!seen[b]) { seen[b] = 1; learn('runs', b, -1); } });
+      namedRuns(keepPart(text)).forEach(function (r) { var b = baseOf(r); if (!seen[b]) { seen[b] = 1; learn('runs', b, 1); } });
+      namedLifts(dropPart(text)).forEach(function (p) { learn('lifts', p, -1); });
+      if (PR.parse(text, {season: 'early'}).noRoads) learn('roads', 'no', 1);
+    } catch (e) {}
+  }
+  function runsOfBase(b) {
+    var out = [];
+    Object.keys((DATA && DATA.runs) || {}).forEach(function (r) { if (baseOf(r) === b) out.push(r); });
+    return out;
+  }
+  /* what was learned, turned into the request. Returns the plain words for
+     the card, so he can always see why a day looks the way it does. */
+  function applyLearned(req, text) {
+    var L = learnGet(), said = {}, note = [];
+    (req.favRuns || []).concat(req.avoidRuns || []).forEach(function (r) { said[baseOf(r)] = 1; });
+    var like = {}, skip = [], fav = [];
+    Object.keys(L.runs || {}).forEach(function (b) {
+      var e = L.runs[b];
+      if (said[b] || !e) return;
+      if (e.s <= -2) { req.avoidRuns = (req.avoidRuns || []).concat(runsOfBase(b)); skip.push(b); }
+      else if (e.s >= 2) { runsOfBase(b).forEach(function (r) { like[r] = Math.min(2.5, e.s * 0.75); }); fav.push(b); }
+    });
+    if (fav.length) req.likeRuns = like;
+    var named = namedLifts(text);
+    Object.keys(L.lifts || {}).forEach(function (p) {
+      var e = L.lifts[p];
+      if (!e || e.s > -2 || named.indexOf(p) >= 0) return;
+      req.dropLifts = (req.dropLifts || []).concat([p]);
+      skip.push(M0liftName(p));
+    });
+    if (L.roads && L.roads.no && L.roads.no.s >= 2 && (req.band || 4) >= 2 && !req.noRoads &&
+        !/\b(cat ?tracks?|catwalks?|roads?)\b/i.test(keepPart(text))) {
+      req.noRoads = true; note.push('keeping you off the long cat tracks');
+    }
+    if (skip.length) note.unshift('leaving out ' + list(skip));
+    if (fav.length) note.unshift('working in ' + list(fav));
+    return note.length ? 'From your past changes, I am ' + list(note) + '. Say "forget" and the name to undo any of it.' : '';
+  }
+  function list(a) {
+    if (a.length <= 1) return a.join('');
+    if (a.length === 2) return a[0] + ' and ' + a[1];
+    return a.slice(0, -1).join(', ') + ', and ' + a[a.length - 1];
+  }
+  function M0liftName(p) { return ((DATA && DATA.pods && DATA.pods[p]) || {}).name || p; }
+  /* "forget Ruder's Run", "forget what you learned" */
+  function forget(text) {
+    var t = String(text || '');
+    if (!/^\s*(please\s+)?(forget|unlearn|reset)\b/i.test(t)) return false;
+    var L = learnGet(), gone = [];
+    if (/\b(everything|all|what you(?:'ve)? learned|my (?:changes|edits|preferences))\b/i.test(t)) {
+      learnSet({}); gone.push('everything I had learned from your changes');
+    } else {
+      namedRuns(t, true).forEach(function (r) { var b = baseOf(r); if (L.runs && L.runs[b]) { delete L.runs[b]; if (gone.indexOf(b) < 0) gone.push(b); } });
+      namedLifts(t).forEach(function (p) { if (L.lifts && L.lifts[p]) { delete L.lifts[p]; gone.push(M0liftName(p)); } });
+      if (/\b(cat ?tracks?|catwalks?|roads?)\b/i.test(t) && L.roads) { delete L.roads; gone.push('the no cat tracks default'); }
+      learnSet(L);
+    }
+    var ans = document.getElementById('dayans');
+    if (ans) {
+      ans.textContent = gone.length ? 'Done. I forgot ' + list(gone) + '.' : 'I had nothing learned under that name.';
+      reveal('dayans');
+    }
+    return true;
+  }
+
+  function namedRuns(text, roadsToo) {
     var out = [], t = ' ' + String(text || '').toLowerCase().replace(/[\u2019']/g, "'") + ' ';
     if (!DATA || !DATA.runs) return out;
     var other = {};
@@ -405,7 +605,7 @@
     var bases = {};
     Object.keys(DATA.runs).forEach(function (r) {
       var b = r.toLowerCase().replace(/\s*\(.*?\)\s*/g, ' ').replace(/[\u2019']/g, "'").trim();
-      if (b.length < 4 || /road|catwalk|connector|line$|access/.test(b)) return;
+      if (b.length < 4 || (!roadsToo && /road|catwalk|connector|line$|access/.test(b))) return;
       (bases[b] = bases[b] || []).push(r);
     });
     Object.keys(bases).sort(function (a, b) { return b.length - a.length; }).forEach(function (b) {
@@ -414,6 +614,380 @@
       if (new RegExp("[^a-z']" + esc + need + "(?![a-z])").test(t)) out = out.concat(bases[b]);
     });
     return out;
+  }
+
+  /* "GET RID OF THIS, GET RID OF THAT." The pieces of a message that take
+     something out, and the rest. A run or chair named after "no", "skip",
+     "get rid of", "less", "without", "avoid" or "don't" is taken out of the
+     day; everything else named is wanted. */
+  var DROPRE = /\b(?:instead of|rather than|no more|no|not|skip|get rid of|remove|drop|less|fewer|without|avoid|don'?t (?:do|want|ski|ride)|cut|lose|take out)\b([^,.;!?]*)/gi;
+  function dropPart(text) {
+    var out = [], m;
+    DROPRE.lastIndex = 0;
+    while ((m = DROPRE.exec(String(text || '')))) {
+      var c = m[1];
+      /* "no lunch", "no breaks", "no catwalks", "no greens" are not runs */
+      if (/^\s*(?:the\s+)?(?:lunch|breaks?|stops?|download(?:ing)?)\b/i.test(c)) continue;
+      if (/^\s*(?:the\s+)?(?:cat ?tracks?|catwalks?|roads?|greens?|blues?|blacks?|flats?)(?:\s+runs?)?\s*(?:please|today)?\s*$/i.test(c)) continue;
+      out.push(c);
+    }
+    return out.join(' , ');
+  }
+  function keepPart(text) {
+    DROPRE.lastIndex = 0;
+    return String(text || '').replace(DROPRE, ' ');
+  }
+  function namedLifts(text) {
+    var out = [], t = ' ' + String(text || '').toLowerCase() + ' ';
+    if (!DATA || !DATA.pods) return out;
+    Object.keys(DATA.pods).forEach(function (p) {
+      if (/d$|dm$|md$/.test(p) && p !== 'p6m') return;
+      var n = String((DATA.pods[p] || {}).name || '').toLowerCase().replace(/\s+express$|\s+lift$/, '').trim();
+      var num = String((DATA.pods[p] || {}).num || '');
+      if (n.length >= 4 && t.indexOf(' ' + n) >= 0) out.push(p);
+      else if (num && new RegExp('(?:#|chair\\s*|lift\\s*)' + num + '\\b').test(t)) out.push(p);
+    });
+    /* a whole area: "skip Lionshead", "no Blue Sky" */
+    var A = (DATA.ops && DATA.ops.areas) || {};
+    Object.keys(A).forEach(function (a) {
+      a.toLowerCase().split(/\s*(?:&|\/)\s*/).forEach(function (w) {
+        w = w.replace(/\s+bowl$|\s+basin$/, '').trim();
+        if (w.length >= 4 && t.indexOf(' ' + w) >= 0) out = out.concat(A[a]);
+      });
+    });
+    return out;
+  }
+
+  /* Swap the run on one lap for another way down the same chair to the same
+     bottom. want(L) says which lines are acceptable; the closest in time wins
+     among them. The rest of the day only shifts by the minutes the new run
+     takes. */
+  function swapAt(i, want) {
+    var plan = LAST.plan, M = plan.M, rows = plan.rows, r = rows[i];
+    if (!r || r.kind !== 'ski' || !r.runs) return null;
+    var prev = rows[i - 1], next = null;
+    for (var j = i + 1; j < rows.length; j++) if (rows[j].kind === 'lift') { next = rows[j]; break; }
+    if (!prev || prev.kind !== 'lift' || !next) return null;
+    var top = M.topOf(prev.pid), end = M.boardOf[next.pid];
+    if (!top || !end) return null;
+    var lines = M.lapLines(top, end, 25), oldL = null, pickL = null, cnt = {};
+    rows.forEach(function (x) { if (x.kind === 'ski' && x.runs) { var k = x.runs.join('>'); cnt[k] = (cnt[k] || 0) + 1; } });
+    lines.forEach(function (L) { if (L.runs.join('>') === r.runs.join('>')) oldL = L; });
+    lines.forEach(function (L) {
+      if (L.runs.join('>') === r.runs.join('>') || (cnt[L.runs.join('>')] || 0) >= 3 || !want(L)) return;
+      var d = oldL ? Math.abs(L.minutes - oldL.minutes) : 0;
+      if (!pickL || d < pickL.d) pickL = {L: L, d: d};
+    });
+    if (!pickL) return null;
+    var line = pickL.L, delta = oldL ? Math.round(line.minutes - oldL.minutes) : 0, was = r.runs.slice();
+    rows[i] = {kind: 'ski', runs: line.runs.slice(), at: r.at};
+    if (delta) {
+      for (var k = i + 1; k < rows.length; k++) if (typeof rows[k].at === 'number') rows[k].at += delta;
+      plan.finish += delta;
+      if (plan.lunchAt != null && plan.lunchAt > r.at) plan.lunchAt += delta;
+    }
+    try { fill(plan, LAST.req, P.audit(plan, LAST.req)); } catch (e) {}
+    return {line: line, delta: delta, was: was, lift: prev.pid};
+  }
+  function swapWords(done) {
+    var nm = (DATA.pods[done.lift] || {}).name || 'that lift';
+    return 'Swapped on the ' + nm + ' lap: ' + done.line.runs.join(' > ') +
+      ' instead of ' + done.was.join(' > ') + '. Everything else stays' +
+      (done.delta ? ', and the rest of the day moves ' + Math.abs(done.delta) + ' minute' +
+       (Math.abs(done.delta) === 1 ? '' : 's') + (done.delta > 0 ? ' later.' : ' earlier.') : '.');
+  }
+  function swapLap(text) {
+    var t = String(text || '');
+    if (!/\b(swap|instead|switch|replace|rather than|change .* to|how about|what about|can we do|let'?s do|could we do)\b/i.test(t)) return false;
+    var plan = LAST.plan, rows = plan.rows;
+    if (!plan.M || !plan.M.lapLines) return false;
+    var outTxt = '', inTxt = t;
+    var m1 = t.match(/instead of ([^,.;!?]+?)(?:,|\s+(?:do|ski|take|go|run|i'?ll)\b|$)/i) ||
+             t.match(/(?:swap|switch|replace)\s+(?:out\s+)?([^,.;!?]+?)\s+(?:for|with|to)\b/i) ||
+             t.match(/rather than ([^,.;!?]+)/i);
+    if (m1) { outTxt = m1[1]; inTxt = t.replace(m1[0], ' '); }
+    var Y = namedRuns(inTxt, true), X = outTxt ? namedRuns(outTxt, true) : [];
+    if (!Y.length) return false;
+    var lapNo = (t.match(/\blap\s*(\d+)/i) || [])[1];
+    var liftIdx = 0, done = null;
+    for (var i = 0; i < rows.length && !done; i++) {
+      if (rows[i].kind === 'lift') liftIdx++;
+      var r = rows[i];
+      if (r.kind !== 'ski' || !r.runs || !r.runs.length) continue;
+      if (lapNo && liftIdx !== +lapNo) continue;
+      if (X.length && !r.runs.some(function (x) { return X.indexOf(x) >= 0; })) continue;
+      if (r.runs.some(function (x) { return Y.indexOf(x) >= 0; })) continue;
+      done = swapAt(i, function (L) {
+        return L.runs.some(function (x) { return Y.indexOf(x) >= 0; }) &&
+               !(X.length && L.runs.some(function (x) { return X.indexOf(x) >= 0; }));
+      });
+    }
+    if (!done) return false;
+    /* a swap is a small vote: what went in is wanted, what came out less so */
+    learn('runs', baseOf(mainRun(done.line.runs)), 1);
+    learn('runs', baseOf(mainRun(done.was)), -0.5);
+    var ans = document.getElementById('dayans');
+    if (ans) ans.textContent = swapWords(done);
+    reveal('dayans'); reveal('daycard'); reveal('dayacts');
+    return true;
+  }
+  /* the run a lap is named for: the longest one that is not a cat track */
+  function mainRun(runs) {
+    var best = null, bl = -1, LEN = (DATA && DATA.len_mi) || {};
+    (runs || []).forEach(function (r) {
+      var d = String((DATA.runs || {})[r] || '');
+      if (d.indexOf('road') === 0) return;
+      var l = typeof LEN[r] === 'number' ? LEN[r] : ((LEN[r] && LEN[r][0]) || 0.3);
+      if (l > bl) { bl = l; best = r; }
+    });
+    return best || (runs || [])[0];
+  }
+
+  /* ---------------------------------------------------------------- live
+     "Running 20 minutes late", "my legs are done", "take me home", "is
+     anything closed?" What he has skied stays; the rest is rebuilt from the
+     next chair he is heading for. "It's 1:15" tells it where he is on the
+     plan; without it, the phone's clock does. */
+  function nowMin(text) {
+    var m = String(text || '').toLowerCase().match(/\b(?:it'?s|its|now|currently|it is)\s*(\d{1,2})(?::(\d{2}))?\s*(am|pm)?\b/);
+    if (m) {
+      var h = +m[1], mi = +(m[2] || 0);
+      if (m[3] === 'pm' && h < 12) h += 12;
+      if (!m[3] && h < 8) h += 12;
+      return h * 60 + mi;
+    }
+    var d = new Date();
+    return d.getHours() * 60 + d.getMinutes();
+  }
+  function useLive(res, words) {
+    LAST.cut = res.from.at;
+    LAST.plan = {rows: res.rows, rise: res.rise, finish: res.finish, lunchAt: res.lunchAt, M: res.M};
+    try { window.SKOPE_BRIDGE_LAST = LAST; } catch (e) {}
+    try { fill(LAST.plan, LAST.req, P.audit(LAST.plan, LAST.req)); } catch (e) {}
+    var ans = document.getElementById('dayans');
+    if (ans) ans.textContent = words;
+    reveal('dayans'); reveal('daycard'); reveal('dayacts');
+  }
+  function liveCmd(text) {
+    if (!LAST || !LAST.plan || !P.replan) return false;
+    var t = ' ' + String(text || '').toLowerCase().replace(/[\u2019]/g, "'") + ' ';
+    var mN = t.match(/(\d+)\s*(?:min(?:ute)?s?)\s*(?:late|behind)/);
+    var late = mN ? +mN[1] : /half an hour (?:late|behind)/.test(t) ? 30 : /an hour (?:late|behind)/.test(t) ? 60 :
+               /running late|behind schedule|slept in|late start|running behind|we'?re late|i'?m late/.test(t) ? 15 : 0;
+    var tired = /legs (?:are )?(?:done|dead|shot|cooked|gone|toast|tired)|i'?m (?:tired|wiped|exhausted|cooked|beat|gassed|spent)|we'?re (?:tired|wiped|cooked)|take it easy|need (?:something )?easier/.test(t);
+    var home = /(?:head(?:ing)?|go(?:ing)?|take (?:me|us)|get (?:me|us)) (?:home|down|in|back) now\b|take (?:me|us) home\W*$|done for the day|call(?:ing)? it(?: a day)?|i'?m done\b|we'?re done\b|end (?:the day )?(?:now|here)\b/.test(t);
+    var check = /anything (?:closed|shut|down)|what'?s (?:closed|shut)|is (?:anything|something|a lift|a chair) (?:closed|shut|on hold|down)|check (?:the )?(?:lifts|closures)/.test(t);
+    if (!late && !tired && !home && !check) return false;
+    if (/\bnew day\b|\bstart over\b|\bfrom scratch\b/.test(t)) return false;
+    try { if (PR.parse(text, {season: 'early'}).start) return false; } catch (e) {}
+    var rows = LAST.plan.rows, first = rows.length ? rows[0].at : 0;
+    /* WHERE IS HE ON THE PLAN. A time in the message says it. Otherwise the
+       phone's clock, if the day is happening now; otherwise the last time he
+       gave; otherwise ask, rather than guess and rebuild from the wrong spot. */
+    var said = /\b(?:it'?s|its|now|currently|it is)\s*\d{1,2}(?::\d{2})?\s*(?:am|pm)?\b/i.test(text);
+    var cut = nowMin(text);
+    if (!said && (cut < first || cut >= LAST.plan.finish || (LAST.req && LAST.req.date !== todayISO()))) {
+      if (LAST.cut != null) cut = LAST.cut;
+      else if (late && !tired && !home) cut = first;   /* late before the day starts: a late start */
+      else {
+        var aq = document.getElementById('dayans');
+        if (aq) { aq.textContent = 'Where are you on the plan? Tell me the time, like "it\'s 1:15, take me home", and I will go from there.'; reveal('dayans'); }
+        return true;
+      }
+    }
+    cut = Math.max(cut, first);
+    LAST.cut = cut;
+    var opts = {cut: cut, late: late}, req = LAST.req, M = LAST.plan.M, words;
+    var place = function (res) { return M.liftName(res.from.pid) + ' at ' + C.hhmm(res.from.at); };
+    var fin = req.finish || req.start;
+    if (LIVE && LIVE.count) {
+      opts.closedLifts = LIVE.closedToday.filter(function (p) { return (req.closedLifts || []).indexOf(p) < 0; });
+      opts.liveWaits = LIVE.waits;
+    }
+    if (TRAILS && !TRAILS.stale) opts.closedRuns = TRAILS.closedRuns.filter(function (r) { return (req.closedRuns || []).indexOf(r) < 0; });
+    var newly = (opts.closedLifts || []).filter(function (p) {
+      return rows.some(function (r) { return r.kind === 'lift' && r.pid === p && r.at >= cut; });
+    });
+    if (check && !late && !tired && !home && !newly.length) {
+      var a0 = document.getElementById('dayans');
+      if (a0) { a0.textContent = 'Nothing on the rest of your day has closed. Every chair still to come is turning.'; reveal('dayans'); }
+      return true;
+    }
+    if (home) opts.home = true;
+    else if (tired) {
+      opts.easier = true;
+      var fb = C.mins(req.finishBy || '15:30');
+      opts.finishBy = (function (m) { m = Math.round(m); return ('0' + Math.floor(m / 60)).slice(-2) + ':' + ('0' + (m % 60)).slice(-2); })(Math.max(cut + 60, fb - 45));
+    }
+    var res = P.replan(LAST.plan, req, opts);
+    if (!res) {
+      var a1 = document.getElementById('dayans');
+      if (a1) { a1.textContent = 'You are already on the way down to ' + fin + ', so there is nothing left to change.'; reveal('dayans'); }
+      return true;
+    }
+    var shut = newly.length ? newly.map(function (p) { return M.liftName(p); }) : [];
+    var lead = shut.length ? list(shut) + (shut.length > 1 ? ' are' : ' is') + ' closed now, so ' : '';
+    if (home) {
+      words = lead + 'Straight home from ' + place(res) + '. You are at ' + fin + ' by ' + C.hhmm(res.finish) + '.';
+    } else if (tired) {
+      words = lead + 'Easier from here, starting at ' + place(res) + ': ' +
+        (res.req2.wantDiff && res.req2.wantDiff.length ? 'blues' + (res.req2.wantDiff.indexOf('most') >= 0 ? ' and a few blacks' : '') : 'easier runs') +
+        ' and no long cat tracks. You are down at ' + fin + ' by ' + C.hhmm(res.finish) + '. Say "take me home" to go straight down instead.';
+    } else {
+      words = lead + 'Rebuilt from ' + place(res) + (late ? ', ' + late + ' minutes behind the plan' : '') + '.' +
+        (res.lunchAt && req.lunch && !rows.slice(0, res.from.index).some(function (r) { return r.kind === 'lunch'; }) ?
+          ' Lunch at ' + req.lunch[0] + ' is at ' + C.hhmm(res.lunchAt) + '.' : '') +
+        (res.lunchDropped ? ' Lunch at ' + req.lunch[0] + ' no longer fits, so it is off.' : '') +
+        ' You still finish at ' + fin + ' at ' + C.hhmm(res.finish) + '.';
+    }
+    useLive(res, words);
+    return true;
+  }
+  /* A CHAIR THAT STOPS DURING THE DAY. The lift feed is read every five
+     minutes; if a chair still to come on today's plan has closed since it
+     was built, the rest of the day is rebuilt around it and he is told. */
+  function watchClosures() {
+    setInterval(function () {
+      try {
+        if (!LAST || !LAST.plan || !LIVE || !LIVE.count || !LAST.req || LAST.req.date !== todayISO()) return;
+        var now = nowMin(''), rows = LAST.plan.rows;
+        if (!rows.length || now < rows[0].at || now >= LAST.plan.finish) return;
+        var gone = LIVE.closedToday.filter(function (p) {
+          return (LAST.req.closedLifts || []).indexOf(p) < 0 &&
+                 rows.some(function (r) { return r.kind === 'lift' && r.pid === p && r.at >= now; });
+        });
+        if (gone.length) liveCmd('anything closed?');
+        LAST.req.closedLifts = (LAST.req.closedLifts || []).concat(gone);
+      } catch (e) {}
+    }, 5 * 60 * 1000);
+  }
+
+  /* ------------------------------------------------------------- groups
+     "My wife is a beginner", "the kids are on greens", "my buddy rips":
+     who else is coming and at what level. Their clause comes out of the
+     message before his own level is read, so a beginner in the group does
+     not make him one. */
+  var GROUPNOTE = '';
+  var WHO = "wife|husband|girlfriend|boyfriend|partner|fianc[eé]e?|kids?|son|daughter|friends?|buddy|buddies|dad|father|mom|mother|brother|sister|cousin|parents|family|group";
+  function bandWords(c) {
+    if (/\b(never skied|first[- ]tim|beginner|learning|greens?|lessons?|new to skiing)\b/.test(c)) return 1;
+    if (/\b(intermediate|blues?|cruis|groomers?)\b/.test(c)) return 2;
+    if (/\b(advanced|blacks?|strong|bumps|moguls)\b/.test(c)) return 3;
+    if (/\b(expert|rips?|double blacks?|anything|everything)\b/.test(c)) return 4;
+    return null;
+  }
+  function groupOf(text) {
+    var t = String(text || ''), others = [], rest = t;
+    var re = new RegExp("\\b(?:with )?(?:my|our)\\s+(" + WHO + ")\\b([^,.;!?]*)", 'gi'), m;
+    while ((m = re.exec(t))) {
+      var b = bandWords(m[2].toLowerCase());
+      if (!b) continue;
+      var lab = m[1].toLowerCase();
+      if (!others.some(function (o) { return o.label === lab; })) others.push({label: lab, band: b});
+      rest = rest.replace(m[0], ' ');
+    }
+    return {others: others, rest: rest};
+  }
+  var LEVEL = {1: 'greens', 2: 'blues', 3: 'blues and blacks', 4: 'the whole mountain'};
+  function groupLine(o, p3, plan, req) {
+    var who = o.label.charAt(0).toUpperCase() + o.label.slice(1);
+    var pos = /^(wife|girlfriend|fianc[eé]e|mom|mother|sister|daughter)$/.test(o.label) ? 'her' :
+              /^(husband|boyfriend|fianc[eé]|dad|father|brother|son|buddy)$/.test(o.label) ? 'his' : 'their';
+    if (!p3) return who + ': I could not build a day on ' + LEVEL[o.band] + ' that meets yours, so plan theirs on its own.';
+    var lifts = p3.rows.filter(function (r) { return r.kind === 'lift'; }).length;
+    var meet = (req.lunch && p3.lunchAt != null && plan.lunchAt != null) ?
+      ' You meet at ' + req.lunch[0] + ' at ' + C.hhmm(Math.max(p3.lunchAt, plan.lunchAt)) +
+      (Math.abs(p3.lunchAt - plan.lunchAt) > 10 ? ' (one of you gets there ' + Math.round(Math.abs(p3.lunchAt - plan.lunchAt)) + ' minutes first)' : '') + '.' : '';
+    return who + ' gets ' + pos + ' own day on ' + LEVEL[o.band] + ': ' + lifts + ' rides, done at ' + C.hhmm(p3.finish) + '.' + meet;
+  }
+  function showGroup(text) {
+    var t = String(text || '').toLowerCase();
+    if (!LAST || !LAST.group || LAST.group.length < 2) return false;
+    var m = t.match(/\bshow (?:me )?(?:my |the |our )?([a-z]+?)(?:'?s)? (?:day|plan|runs)\b/);
+    if (!m) return false;
+    var who = m[1], pick = null;
+    if (/^(my|me|mine|you)$/.test(who)) pick = LAST.group[0];
+    LAST.group.forEach(function (g) { if (!pick && (g.label === who || g.label.replace(/s$/, '') === who.replace(/s$/, '') || /^(her|his|their)$/.test(who) && g !== LAST.group[0])) pick = g; });
+    if (!pick) return false;
+    LAST.plan = pick.plan;
+    try { window.SKOPE_BRIDGE_LAST = LAST; } catch (e) {}
+    try { fill(pick.plan, pick.req, P.audit(pick.plan, pick.req)); } catch (e) {}
+    var ans = document.getElementById('dayans');
+    if (ans) ans.textContent = (pick === LAST.group[0] ? 'Your day. ' : pick.label.charAt(0).toUpperCase() + pick.label.slice(1) + '\'s day. ') + sentence(pick.plan, pick.req);
+    reveal('dayans'); reveal('daycard'); reveal('dayacts');
+    return true;
+  }
+
+  /* -------------------------------------------------- getting there and home
+     The Town of Vail's own facts: the free In-Town bus links Golden Peak,
+     Vail Village and Lionshead, and the two big structures are the Vail
+     Village one (for Vail Village and Golden Peak) and the Lionshead one. */
+  var PARK = {
+    'vail village': 'the Vail Village Parking Structure on the South Frontage Road, a short walk to Gondola One',
+    'golden peak': 'the Vail Village Parking Structure and a short walk or free In-Town bus to Golden Peak (the Ford Park lot is the other option close by)',
+    'lionshead': 'the Lionshead Parking Structure on the South Frontage Road, a short walk to Eagle Bahn',
+    'cascade village': 'the Lionshead Parking Structure, then the free bus out to Cascade Village'
+  };
+  function homeWords(req) {
+    if (!req) return '';
+    var a = String(req.start || '').toLowerCase(), b = String(req.finish || req.start || '').toLowerCase();
+    if (!a || !b || a === b || !PARK[a] || !PARK[b]) return '';
+    return 'You start at ' + req.start + ' and finish at ' + req.finish + ', so take the free In-Town bus back to ' + req.start + ' at the end.';
+  }
+  function parkAsk(text) {
+    var t = String(text || '').toLowerCase();
+    if (!/\b(where (?:do|should|can) (?:i|we) park|parking|get there|getting there|bus)\b/.test(t) || /\blunch\b/.test(t)) return false;
+    var base = (LAST && LAST.req && LAST.req.start) || 'Vail Village', k = String(base).toLowerCase();
+    var ans = document.getElementById('dayans');
+    if (!ans) return true;
+    ans.textContent = 'For ' + base + ', park at ' + (PARK[k] || PARK['vail village']) + '. The free In-Town bus links Golden Peak, Vail Village and Lionshead all day, so you can leave the car where it is if you finish somewhere else.';
+    reveal('dayans');
+    return true;
+  }
+
+  /* ------------------------------------------------------------- goals */
+  var GOALNOTE = '';
+  var GOALWORDS = [
+    ['woods', /\bin the woods\b/],
+    ['suns', /\bsunrise to sunset\b/],
+    ['riva', /\briva round ?trip\b/],
+    ['bakers', /\bbaker'?s dozen\b/],
+    ['bonus', /\bbonus base\b/],
+    ['legacy', /\blegacy (?:laps|stops|runs)\b/],
+    ['pplh', /\bpplh\b/],
+    ['chairlift', /\bchair ?lift challenge\b|\bevery (?:single )?(?:lift|chair)\b|\ball (?:24|26|the) (?:lifts|chairs)\b/]
+  ];
+  function goalOf(text) {
+    var t = ' ' + String(text || '').toLowerCase().replace(/[\u2019]/g, "'") + ' ';
+    for (var i = 0; i < GOALWORDS.length; i++) if (GOALWORDS[i][1].test(t)) return GOALWORDS[i][0];
+    return null;
+  }
+  function goalWords(GR, plan) {
+    var g = GR.goal, ck = GR.check || {}, M = plan.M;
+    if (!ck.met) {
+      if (g.count) return 'This day gets ' + (ck.n || 0) + ' of the ' + g.count.n + ' rides ' + g.name + ' needs; that is all that fits today.';
+      var miss = (ck.missingRuns || []).concat((ck.missingLifts || []).map(M0liftName));
+      return 'This day gets close to ' + g.name + ' but could not fit ' + list(miss) + ' in, so it does not close the challenge.';
+    }
+    var when = '';
+    var lifts = plan.rows.filter(function (r) { return r.kind === 'lift'; });
+    if (g.pair) {
+      for (var i = 0; i + 1 < lifts.length; i++) {
+        var a = lifts[i].pid, b = lifts[i + 1].pid;
+        if ((a === g.pair[0] && b === g.pair[1]) || (a === g.pair[1] && b === g.pair[0])) {
+          when = ' (' + M.liftName(a) + ' at ' + C.hhmm(lifts[i].at) + ', then ' + M.liftName(b) + ')'; break;
+        }
+      }
+    }
+    var part = g.partOf ? ' The ' + (g.partOf - g.runs.length) + ' black' + (g.partOf - g.runs.length > 1 ? 's' : '') +
+      ' (' + list(g.skipped || []) + ') are left out at your level.' : '';
+    return 'This day closes ' + g.name + ': ' + g.says + when + '.' + part +
+      ' You built it, so it is a SKOPE Special too, and you can rename it.';
+  }
+
+  function todayISO() {
+    var d = new Date();
+    return d.getFullYear() + '-' + ('0' + (d.getMonth() + 1)).slice(-2) + '-' + ('0' + d.getDate()).slice(-2);
   }
 
   function askLunch(text, what) {
@@ -452,7 +1026,7 @@
       setTimeout(function () { build(text); }, 150);
       return;
     }
-    var req, plan, err = null;
+    var req, plan, err = null, ISEDIT = false, LEARNNOTE = '', MISSNOTE = '';
     /* HIS CALL, 2026-12-16: "Ask me, because that depends on everything -
        where you are going to be, what time you are going to do it, it
        matters to the plan." The parser has always known lunch was missing;
@@ -504,6 +1078,17 @@
       PENDWHAT = null;
       ASKED = true;
     }
+    /* A SWAP IS ONE LAP, NOT A NEW DAY. "Do Whistle Pig instead of
+       Swingsville" on a Mountain Top lap still ends at the bottom of Mountain
+       Top, so only that lap changes; every other run, the lunch and the times
+       stay as they were (later times move by the minute or two the new run
+       takes). The day is only rebuilt when no lap can take the swap. */
+    try { if (!PENDING && forget(text)) return; } catch (e) {}
+    try { if (!PENDING && !PENDDL && liveCmd(text)) return; } catch (e) {}
+    try { if (!PENDING && !PENDDL && (showGroup(text) || parkAsk(text))) return; } catch (e) {}
+    try {
+      if (!PENDING && LAST && LAST.plan && swapLap(text)) return;
+    } catch (e) {}
     /* A FOLLOW-UP CHANGES THE LAST DAY, IT DOES NOT START OVER. "Can we
        add more Northstar runs?" was planned as a brand new day with nothing
        else in it, so the start, the times and the lunch at Two Elk all
@@ -513,14 +1098,16 @@
       if (!PENDING && LAST && LAST.text && !/\bnew day\b|\bstart over\b|\bfrom scratch\b/i.test(text)) {
         var pf = PR.parse(text, {season: 'early'});
         if (!pf.start && !pf.startTime && !pf.finishBy &&
-            /\b(add|more|less|fewer|swap|instead|also|can we|could we|change|replace|another|again|extra|throw in|include|skip|drop|without|lots of|a few)\b/i.test(text)) {
+            /\b(add|more|less|fewer|swap|instead|also|can we|could we|change|replace|another|again|extra|throw in|include|skip|drop|without|lots of|a few|get rid of|remove|no more|take out|don'?t|cut)\b/i.test(text)) {
+          learnFrom(text);
           text = LAST.text + ', ' + text;
           ASKED = true;   /* lunch and breaks were already settled for that day */
+          ISEDIT = true;
         }
       }
     } catch (e) {}
     try {
-      var parsed0 = PR.parse(text, {season: 'early'});
+      var parsed0 = PR.parse(groupOf(text).rest, {season: 'early'});
       var gaps0 = PR.missing(parsed0);
       var needL = gaps0.indexOf('LUNCH') >= 0, needB = gaps0.indexOf('BREAKS') >= 0;
       if (!ASKED && (needL || needB)) { askLunch(text, needL && needB ? 'both' : (needL ? 'lunch' : 'breaks')); return; }
@@ -548,7 +1135,8 @@
       }
     } catch (e) { /* if the ask itself breaks, fall through and plan anyway */ }
     try {
-      var parsed = PR.parse(text, {season: 'early'});
+      var GRP = groupOf(text);
+      var parsed = PR.parse(GRP.rest, {season: 'early'});
       req = {start: parsed.start || 'Vail Village',
              finish: parsed.finish || parsed.start || 'Vail Village',
              startTime: parsed.startTime || '09:00',
@@ -558,8 +1146,16 @@
              lunchMin: parsed.lunchMin || undefined, breaks: parsed.breaks || undefined,
              wantDiff: parsed.wantDiff || null, noRoads: !!parsed.noRoads,
              download: parsed.download || null,
-             favRuns: namedRuns(text),
-             beam: parsed.areas && parsed.areas.length > 5 ? 40 : 24};
+             favRuns: namedRuns(keepPart(text)),
+             avoidRuns: namedRuns(dropPart(text), true),
+             dropLifts: namedLifts(dropPart(text)),
+             beam: parsed.areas && parsed.areas.length > 5 ? 40 : 24,
+             date: todayISO(),
+             groomedRuns: (TRAILS && !TRAILS.stale && TRAILS.groomed) ? TRAILS.groomed.slice() : [],
+             groomFocus: parsed.groomFocus || null,
+             repeatCap: parsed.groomFocus === 'varied' ? 2 : undefined};
+      if (!ISEDIT && !PENDING) { DAYID = String(Date.now()); learnFrom(text); }
+      LEARNNOTE = applyLearned(req, text);
       // What is actually turning on the hill, if the feed answered in time.
       if (LIVE && LIVE.count) {
         req.closedLifts = (req.closedLifts || []).concat(LIVE.closedToday);
@@ -601,7 +1197,60 @@
         });
         if (shutLines.length) req.closedRuns = (req.closedRuns || []).concat(shutLines);
       }
-      plan = P.build(req);
+      /* HIS CHALLENGES, ASKED FOR IN YOUR DAY. Built to close the goal and
+         checked against his rule; the card says so only if the rows prove
+         it. Built here, so by his provenance rule it is a SKOPE Special too. */
+      var gid = goalOf(text);
+      GOALNOTE = '';
+      var dlm = String(text).match(/\b(?:last chair (?:on|at|of|up)|before (.+?) closes|make (.+?) before (?:it|they) clos)/i);
+      var dpid = null;
+      if (dlm) {
+        var after = String(text).slice(dlm.index);
+        dpid = (namedLifts(after.replace(/^last chair (?:on|at|of|up)/i, '')) || [])[0] || null;
+      }
+      if (dpid && P.buildDeadline) {
+        var DR = P.buildDeadline(req, dpid);
+        if (DR && DR.plan) {
+          plan = DR.plan;
+          req.goalName = 'Last Chair';
+          var nm = M0liftName(dpid);
+          GOALNOTE = DR.at == null ? 'I could not get you onto ' + nm + ' before it closes at ' + C.hhmm(DR.close) + '.' :
+            'You load ' + nm + ' at ' + C.hhmm(DR.at) + ', ' + Math.round(DR.close - DR.at) + ' minutes before it closes at ' + C.hhmm(DR.close) + '.';
+        } else plan = P.build(req);
+      } else if (gid && P.buildGoal) {
+        var GR = P.buildGoal(req, gid);
+        req.goalName = GR.goal.name;
+        if (GR.blocked) {
+          var bl = GR.blocked.lifts.map(function (p) { return M0liftName(p); }).concat(GR.blocked.runs);
+          GOALNOTE = GR.goal.name + ' can not be done today: ' + list(bl) + (bl.length > 1 ? ' are' : ' is') +
+            ' closed. Here is a normal day instead.';
+          req.goalName = null;
+          plan = P.build(req);
+        } else if (GR.plan) {
+          plan = GR.plan;
+          GOALNOTE = goalWords(GR, plan);
+        } else {
+          GOALNOTE = 'I could not build a day that closes ' + GR.goal.name + ', so here is a normal day.';
+          req.goalName = null;
+          plan = P.build(req);
+        }
+      } else plan = P.build(req);
+      /* A RUN HE NAMED IS IN THE DAY, OR HE IS TOLD WHY NOT. If the day came
+         back without it, a ride on a chair that has it is added where it
+         costs least; if even that will not fit, the card says so. */
+      MISSNOTE = '';
+      if (plan && (req.favRuns || []).length && P.fillRuns) {
+        var bases = [];
+        req.favRuns.forEach(function (r) { var b0 = baseOf(r); if (bases.indexOf(b0) < 0) bases.push(b0); });
+        var inDay = function (pl, b0) { return pl.rows.some(function (r) { return r.runs && r.runs.some(function (x) { return baseOf(x) === b0; }); }); };
+        var lack = bases.filter(function (b0) { return !inDay(plan, b0); });
+        if (lack.length) {
+          try { var pf = P.fillRuns(plan, req, lack); if (pf) plan = pf; } catch (e) {}
+          var still = lack.filter(function (b0) { return !inDay(plan, b0); });
+          if (still.length) MISSNOTE = 'I could not fit ' + list(still) + ' into this day; the chairs that reach ' +
+            (still.length > 1 ? 'them' : 'it') + ' do not fit around your lunch and finish time.';
+        }
+      }
       /* A LUNCH THAT WILL NOT FIT IS NOT A DEAD DAY.
          Answer "Mid-Vail around 12:30" and the one chair that reaches it
          cannot put you there inside the window, so the whole day came back
@@ -649,6 +1298,25 @@
         }
       }
       LAST = {req: req, parsed: parsed, plan: plan, text: text};
+      /* A GROUP SPLITS UP AND MEETS AGAIN. Each person gets their own day
+         from the same start, to the same lunch at the same time, and the
+         same finish. "Show her day" puts theirs on the card. */
+      GROUPNOTE = '';
+      if (plan && GRP.others.length) {
+        LAST.group = [{label: 'you', plan: plan, req: req}];
+        GRP.others.forEach(function (o) {
+          var r3 = {};
+          for (var k3 in req) r3[k3] = req[k3];
+          r3.band = o.band; r3.wantDiff = null; r3.favRuns = []; r3.likeRuns = null; r3.goalName = null;
+          r3.avoidRuns = []; r3.dropLifts = []; r3.noRoads = o.band >= 2;
+          if (o.band <= 1) r3.download = {end: true};
+          var p3 = null;
+          try { p3 = P.build(r3); } catch (e) { p3 = null; }
+          if (p3) LAST.group.push({label: o.label, plan: p3, req: r3});
+          GROUPNOTE += ' ' + groupLine(o, p3, plan, req);
+        });
+        if (LAST.group.length > 1) GROUPNOTE += ' Say "show ' + LAST.group[1].label + '\'s day" to see it, and "show my day" to come back.';
+      }
       /* the last day built, so a check can look at what the screen actually
          made rather than reading it back off the card */
       try { window.SKOPE_BRIDGE_LAST = LAST; } catch (e) {}
@@ -693,6 +1361,12 @@
     // search can be missed entirely, and an empty gap where the plan should be
     // is a much worse trade than losing a 400ms fade.
     if (NOTE && ans) ans.textContent = (ans.textContent ? ans.textContent + ' ' : '') + NOTE;
+    if (LEARNNOTE && ans) ans.textContent = (ans.textContent ? ans.textContent + ' ' : '') + LEARNNOTE;
+    if (GOALNOTE && ans) ans.textContent = GOALNOTE + ' ' + (ans.textContent || '');
+    if (GROUPNOTE && ans) ans.textContent = (ans.textContent || '') + GROUPNOTE;
+    if (MISSNOTE && ans) ans.textContent = (ans.textContent || '') + ' ' + MISSNOTE;
+    var HOMEW = homeWords(req);
+    if (HOMEW && ans) ans.textContent = (ans.textContent || '') + ' ' + HOMEW;
     reveal('dayans'); reveal('daycard'); reveal('dayacts');
   }
 
@@ -766,7 +1440,7 @@
     } else { LIVEIN = true; }
     fetch('skope-plan-data.json').then(function (r) { return r.json(); })
       .then(function (d) {
-        DATA = d; C.load(d); READY = true; wire();
+        DATA = d; C.load(d); READY = true; wire(); watchClosures();
         /* WHICH RUNS ARE ACTUALLY OPEN. Needs the graph first, because it asks
            the feed about the runs this planner can actually route through. */
         if (TRAILRAW) {

@@ -529,6 +529,7 @@
       var bt = this.blueTax(runs);
       if (bt > 0) cost += bt * leg.minutes * 0.8;
     }
+    if (this._avoid) runs.forEach(function (r) { if (this._avoid[r]) { cost += 60; fired.push('taken out: ' + r); } }, this);
     var rs = roadShare(runs);
     if (rs > 0) {
       var mult = (userVal('taste', 'USER-04', 'road_weight_multiplier')) || 1.5;
@@ -696,6 +697,14 @@
     for (var i = 0; i < scored.length && out.length < k; i++) {
       var p = scored[i].p;
       if (!p.runs.length) continue;
+      /* PRIDE > PRIDE IS PRIDE. A run drawn in two pieces with one name came
+         out as its own lap line, so "Cub's Way > Bwana > Pride" and "...
+         Pride > Pride" counted separately toward the three-a-day ceiling but
+         looked identical on the card, which is how one line got skied six
+         times. Same name twice in a row is one run. */
+      var rn0 = [];
+      p.runs.forEach(function (x) { if (!rn0.length || rn0[rn0.length - 1] !== x) rn0.push(x); });
+      if (rn0.length !== p.runs.length) p = Object.assign({}, p, {runs: rn0});
       var sig = p.runs.join('>');
       if (seen[sig]) continue;
       seen[sig] = 1;

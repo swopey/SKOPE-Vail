@@ -1,4 +1,4 @@
-/* SKOPE parse R8 - reads "starting at" and "finishing at"; R7 - named colours ("blues and blacks") become what the day is made of; "no catwalks"; plus R6 breaks - 2026-12-18 */
+/* SKOPE parse R9 - an expert asking for blacks gets the doubles too; R8 - reads "starting at" and "finishing at"; R7 - named colours ("blues and blacks") become what the day is made of; "no catwalks"; plus R6 breaks - 2026-12-18 */
 /*
   WHAT HE TYPED, TURNED INTO A REQUEST.
 
@@ -91,18 +91,27 @@
                startTime: null, finishBy: null, lunch: null,
                powder: /\bpowder\b|\bpow\b|\bfresh\b|\bsnowed\b/.test(t),
                season: opt.season || 'late', asked: []};
+    /* THE GROOM REPORT. "Ski the groom report" builds the day out of what
+       was groomed last night. Varied by default, as many different groomers
+       as fit; "lap", "stick to", "mostly" or "favourites" concentrates on a
+       few instead. */
+    if (/\bgroom(?:ing)? report\b|\bgroomed (?:runs?|day|only|today)\b|\bcorduroy\b|\bgroomers? only\b|\b(?:just|only) groomers\b|\bgroomer day\b|\bwhat(?:'s| is| was| got)? groomed\b/.test(t))
+      req.groomFocus = /\b(lap|laps|lapping|concentrate|stick (?:to|with)|mostly|a few|favou?rites?|same ones)\b/.test(t) ? 'focus' : 'varied';
+    req.powder = req.powder || /\bpowder day\b|\bfresh snow\b|\bnew snow\b|\bdump(?:ed)?\b|\bstorm day\b/.test(t);
+    if (/\bno (?:powder|pow)\b|\bnot a powder\b/.test(t)) req.powder = false;
 
     // ability, as the top difficulty they want to see
     /* The words people actually use. "intermediate" is the commonest word
        on the mountain and carried no ability at all, so the screen fell back
        to its own default without saying so. */
-    if (/\bdouble black|\bexpert\b|\bextreme\b|\bchutes?\b|\brip it\b|\btear up\b|\bski(?:s)? (?:everything|anything)\b|\ball[- ]mountain\b/.test(t)) req.band = 4;
+    if (/\bdouble black|\bexpert\b|\bextreme\b|\bchutes?\b|\brip it\b|\btear up\b|\bski(?:s)? (?:everything|anything)\b|\ball[- ]mountain\b|\ball[- ]abilit(?:y|ies)\b|\bany terrain\b|\bexpert skier\b/.test(t)) req.band = 4;
     else if (/\b(?:strong|solid|confident|good) skier\b|\badvanced intermediate\b/.test(t)) req.band = 3;
     else if (/\bblacks?\b|\bmoguls?\b|\bbumps?\b|\btrees?\b|\badvanced\b/.test(t)) req.band = 3;
     else if (/\bblues?\b|\bgroomers?\b|\bcruis|\bintermediate\b/.test(t)) req.band = 2;
     else if (/\bgreens?\b|\bbeginner\b|\bfirst[- ]tim|\bnever (skied|been)\b|\blesson\b/.test(t)) req.band = 1;
     // "blues to blacks that are still fun" is a black day, not a blue one
-    if (/blues?\s*(to|and|through|up to|into)\s*blacks?/.test(t)) req.band = 3;
+    /* ...but it never lowers a skier who already said they ski everything */
+    if (/blues?\s*(to|and|through|up to|into)\s*blacks?/.test(t) && !(req.band >= 4)) req.band = 3;
 
     /* THE COLOURS HE ASKED FOR ARE THE DAY. "A day of blues and blacks" only
        set how hard the day could get, so the planner still filled it with
@@ -118,6 +127,11 @@
       if (/\bdouble blacks?\b|\bdoubles?\b|\bchutes?\b/.test(tc)) wd.push('extreme');
       /* only a day that NAMES colours (not "a strong skier") gets the filter,
          and greens on their own are a beginner day, not a filter */
+      /* AN EXPERT WHO SAYS "BLACKS" MEANS THE DOUBLES TOO. His call: set up
+         as an all-ability skier, asking for blacks should still let a double
+         black in (Pronto is only reached over Upper Prima). Anyone below
+         expert keeps blacks as single blacks. */
+      if (req.band >= 4 && wd.indexOf('most') >= 0 && wd.indexOf('extreme') < 0) wd.push('extreme');
       /* blues are never the problem on a blacks day: the flats are */
       if ((wd.indexOf('most') >= 0 || wd.indexOf('extreme') >= 0) && wd.indexOf('more') < 0) wd.push('more');
       if (wd.length && !(wd.length === 1 && wd[0] === 'easiest')) req.wantDiff = wd;
