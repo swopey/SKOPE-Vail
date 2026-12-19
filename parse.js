@@ -1,4 +1,4 @@
-/* SKOPE parse R6 - breaks are their own stops; lunch and breaks always asked unless said; "go up at 10"; plain "9 to 1" - 2026-12-18 */
+/* SKOPE parse R7 - named colours ("blues and blacks") become what the day is made of; "no catwalks"; plus R6 breaks - 2026-12-18 */
 /*
   WHAT HE TYPED, TURNED INTO A REQUEST.
 
@@ -103,6 +103,27 @@
     else if (/\bgreens?\b|\bbeginner\b|\bfirst[- ]tim|\bnever (skied|been)\b|\blesson\b/.test(t)) req.band = 1;
     // "blues to blacks that are still fun" is a black day, not a blue one
     if (/blues?\s*(to|and|through|up to|into)\s*blacks?/.test(t)) req.band = 3;
+
+    /* THE COLOURS HE ASKED FOR ARE THE DAY. "A day of blues and blacks" only
+       set how hard the day could get, so the planner still filled it with
+       greens and miles of cat track between areas. Named colours now become
+       what the day is made of: anything else costs extra, green-only lifts
+       drop out, and a named day of colours keeps off cat tracks too. */
+    var tc = t.replace(/\bblue sky\b/g, '').replace(/\bblack forest\b/g, '');
+    if (!/\b(?:no|not|avoid|skip|without)\s+(?:any\s+)?(?:blues?|blacks?|greens?)\b/.test(tc)) {
+      var wd = [];
+      if (/\bgreens?\b|\beasy runs?\b/.test(tc)) wd.push('easiest');
+      if (/\bblues?\b|\bgroomers?\b|\bintermediate runs?\b/.test(tc)) wd.push('more');
+      if (/\bblacks?\b|\bmoguls?\b|\bbumps?\b/.test(tc)) wd.push('most');
+      if (/\bdouble blacks?\b|\bdoubles?\b|\bchutes?\b/.test(tc)) wd.push('extreme');
+      /* only a day that NAMES colours (not "a strong skier") gets the filter,
+         and greens on their own are a beginner day, not a filter */
+      /* blues are never the problem on a blacks day: the flats are */
+      if ((wd.indexOf('most') >= 0 || wd.indexOf('extreme') >= 0) && wd.indexOf('more') < 0) wd.push('more');
+      if (wd.length && !(wd.length === 1 && wd[0] === 'easiest')) req.wantDiff = wd;
+    }
+    if (/\b(?:no|avoid|skip|without|hate|minimal|less|fewer)\s+(?:the\s+)?(?:cat ?tracks?|catwalks?|roads?|traverses?|flats?)\b/.test(t))
+      req.noRoads = true;
 
     // where on the mountain
     var wantsBack = /\bback bowls?\b|\bbowls?\b|\bsun up\b|\bsun down\b|\bchina\b|\btea ?cup\b|\bmongolia\b|\bsiberia\b/.test(t);

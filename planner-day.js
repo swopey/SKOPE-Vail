@@ -1,4 +1,4 @@
-/* SKOPE planner-day D10 - lunch and any number of breaks, each its own stop; was D9 - a ride down is only ever the last move home (except #6 to its mid station) - 2026-12-18 */
+/* SKOPE planner-day D12 - Little Eagle, Gopher Hill and the carpets are beginner only; a blues-and-blacks day stays on blues and blacks; was D10 - lunch and any number of breaks, each its own stop; was D9 - a ride down is only ever the last move home (except #6 to its mid station) - 2026-12-18 */
 /*
   SKOPE PLANNER — the day builder, in the browser. Part two.
 
@@ -150,7 +150,10 @@
       var __got = (function (__nd) {
     var needDown = __nd;
     function K(at, dn) { return needDown && dn ? at + '|d' : at; }
-    var best = {}, pq = [{c: 0, at: from, moves: [], dn: false}];
+    /* w is what the search ranks by: the clock, plus a surcharge on a day of
+       named colours for every minute of green or cat track. c stays the clock. */
+    var lean = !!(M.wantDiff || M.noRoads);
+    var best = {}, pq = [{c: 0, w: 0, at: from, moves: [], dn: false}];
     best[K(from, false)] = 0;
     var guard = 0;
     function acceptable(found) {
@@ -167,19 +170,20 @@
     while (pq.length && guard++ < 4000) {
       /* take the cheapest without re-sorting the whole queue every time */
       var mi = 0;
-      for (var qi = 1; qi < pq.length; qi++) if (pq[qi].c < pq[mi].c) mi = qi;
+      for (var qi = 1; qi < pq.length; qi++) if (pq[qi].w < pq[mi].w) mi = qi;
       var cur = pq[mi]; pq.splice(mi, 1);
       if (cur.at === to && (!needDown || cur.dn)) return acceptable({minutes: cur.c, moves: cur.moves});
       var ck = K(cur.at, cur.dn);
-      if (cur.c > (best[ck] === undefined ? Infinity : best[ck]) + 1e-9) continue;
+      if (cur.w > (best[ck] === undefined ? Infinity : best[ck]) + 1e-9) continue;
       (M.ski[cur.at] || []).forEach(function (L) {
         if (!ceil(M, L.runs)) return;
         var pc = M.pace(L.runs, L.minutes);
         var pm = pc.minutes + Math.max(0, L.runs.length - 1) * D().ops.buffer.stop * M.stopScale();
         var nc = cur.c + pm;
+        var nw = cur.w + pm + (lean ? pm * 2.5 * (1 - M.wantedShare(L.runs)) : 0);
         var lk = K(L.to, cur.dn);
-        if (nc < (best[lk] === undefined ? Infinity : best[lk]) - 1e-9) {
-          best[lk] = nc;
+        if (nw < (best[lk] === undefined ? Infinity : best[lk]) - 1e-9) {
+          best[lk] = nw;
           /* B82 data: two runs he says do not join never land back to back,
              however the day happens to be stitched together. */
           var __lastSki = null;
@@ -194,7 +198,7 @@
             for (var __y = 0; __y < __NL.length; __y++)
               if (__NL[__y][0] === __lastSki && __NL[__y][1] === L.runs[0]) return;
           }
-          pq.push({c: nc, at: L.to, dn: (needDown && !(M._dl && M._dl.any)) ? false : cur.dn, moves: cur.moves.concat([{kind: 'ski', runs: L.runs, minutes: pm, to: L.to}])});
+          pq.push({c: nc, w: nw, at: L.to, dn: (needDown && !(M._dl && M._dl.any)) ? false : cur.dn, moves: cur.moves.concat([{kind: 'ski', runs: L.runs, minutes: pm, to: L.to}])});
         }
       });
       (M.board[cur.at] || []).forEach(function (pid) {
@@ -207,7 +211,7 @@
         if (bt < M.opens(pid) || bt > M.closes(pid)) return;
         var r = M.ride(pid, bt), top = M.topOf(pid);
         if (!top) return;
-        var nc = cur.c + (r.top - bt);
+        var nc = cur.c + (r.top - bt), nw = cur.w + (r.top - bt);
         // THE WAY OUT OF A BASE IS HIS CALL. Gondola One out of Vail Village,
         // Eagle Bahn or Born Free out of Lionshead, Riva Bahn out of Golden
         // Peak. Only at that base, and graded by his order.
@@ -218,9 +222,9 @@
            LAST move, into the base; #6 to its mid station does not count */
         var isDl = !!((D().pods || {})[pid] || {}).down && pid !== 'p6dm';
         var ndn = (needDown && !(M._dl && M._dl.any)) ? isDl : (cur.dn || isDl), tk = K(top, ndn);
-        if (nc < (best[tk] === undefined ? Infinity : best[tk]) - 1e-9) {
-          best[tk] = nc;
-          pq.push({c: nc, at: top, dn: ndn, moves: cur.moves.concat([{kind: 'lift', pid: pid, minutes: nc - cur.c, to: top, rise: r.rise}])});
+        if (nw < (best[tk] === undefined ? Infinity : best[tk]) - 1e-9) {
+          best[tk] = nw;
+          pq.push({c: nc, w: nw, at: top, dn: ndn, moves: cur.moves.concat([{kind: 'lift', pid: pid, minutes: nc - cur.c, to: top, rise: r.rise}])});
         }
       });
     }
@@ -708,7 +712,8 @@
                             style: req.style || null,
                             lapLifts: req.lapLifts || [],
                             wantRuns: req.wantRuns || [],
-                            groomedRuns: req.groomedRuns || []});
+                            groomedRuns: req.groomedRuns || [],
+                            wantDiff: req.wantDiff || null, noRoads: !!req.noRoads});
     M._dl = req.download || null;
     var t0 = mins(req.startTime || '08:30');
     var start = C.place(req.start), finish = C.place(req.finish || req.start);
@@ -739,7 +744,10 @@
       want.forEach(function (a) { (A[a] || []).forEach(function (p) { liftSet[p] = 1; }); });
       D().ops.bonus_lifts.forEach(function (p) { delete liftSet[p]; });
     }
-    if ((req.band || 4) > 2) D().ops.beginner_only_lifts.forEach(function (p) { delete liftSet[p]; });
+    /* HIS LIST: Little Eagle, Gopher Hill and the carpets are truly beginner
+       only. Nobody past a first-timer laps them. The gondolas and every
+       other chair stay. */
+    if ((req.band || 4) >= 2) D().ops.beginner_only_lifts.forEach(function (p) { delete liftSet[p]; });
     (req.closedLifts || []).forEach(function (p) { delete liftSet[p]; });
     Object.keys(liftSet).forEach(function (p) { if (!D().pods[p]) delete liftSet[p]; });
     // a pinned venue drags its carrier lift into the day even when the area it
@@ -751,6 +759,14 @@
 
     var groups = orderingGroups(liftSet), names = Object.keys(groups), perms = {};
     names.forEach(function (a) { perms[a] = orders(groups[a]); });
+    /* AN AREA THAT IS ONLY REACHED BY MILES OF GREEN AND CAT TRACK CAN BE
+       LEFT OUT on a day of named colours. The sweep used to have to visit
+       every area, so a blues-and-blacks day still crossed the whole mountain
+       on flats to tick off Lionshead and Golden Peak. Leaving one out costs
+       something, so it only happens when getting there would cost more. The
+       time saved goes into more laps at the end of the day. */
+    var SKIPAREA = '__skip__';
+    if (M.wantDiff || M.noRoads) names.forEach(function (a) { perms[a] = perms[a].concat([SKIPAREA]); });
     if (!names.length) return null;
     // A SKI-TO LUNCH IS A STEP THE SWEEP ORDERS, not a coincidence. Two Elk
     // hangs off a lift, so pinning it pins #14. A village base hangs off
@@ -790,6 +806,8 @@
                 // fired during an area walk left it permanently unticked, so
                 // the sweep could never complete and the day came back empty.
                 w = eatAt(M, S.node, S.clock, pins, st, stopName[a]);
+              } else if (seq === SKIPAREA) {
+                w = {rows: [], clock: S.clock, node: S.node, rise: 0, skipped: true};
               } else {
                 w = walkArea(M, S.node, S.clock, seq, pins, st);
               }
@@ -798,7 +816,7 @@
               var nrows = S.rows.concat([{kind: 'area', name: a, at: S.clock}], w.rows);
               if (w.dropped && w.dropped.length)
                 nrows = nrows.concat([{kind: 'dropped', lifts: w.dropped, at: w.clock}]);
-              var pen = 0;
+              var pen = w.skipped ? (+(req.skipPen || 25)) : 0;
               /* every step after a stop keeps paying for how far it missed,
                  the same weight lunch always carried */
               for (var sk = 0; sk < (st.si || 0); sk++)
@@ -825,6 +843,14 @@
                   if (ao && idx >= 0 && !((nm >> idx) & 1)) pen += 8;
                 }
               });
+              /* every mile of green or cat track he did not ask for counts
+                 against the whole day, so the beam keeps the days that stay
+                 on his colours */
+              if (M.wantDiff || M.noRoads) {
+                w.rows.forEach(function (rr) {
+                  if (rr.kind === 'ski' && rr.runs) pen += M.unwantedMi(rr.runs) * 25;
+                });
+              }
               (nxt[nm] = nxt[nm] || {});
               (nxt[nm][w.node] = nxt[nm][w.node] || []).push({
                 sc: S.sc + pen, clock: w.clock, node: w.node, rows: nrows,

@@ -1,4 +1,4 @@
-/* SKOPE planner P15 — styles are vocabulary, not a menu */
+/* SKOPE planner P16 - a day of named colours leans away from greens and cat tracks; P15 styles are vocabulary, not a menu */
 /*
   SKOPE PLANNER — the day builder, in the browser.
 
@@ -111,6 +111,11 @@
   function Mountain(opt) {
     opt = opt || {};
     this.band = opt.band || 4;
+    /* "A DAY OF BLUES AND BLACKS." The colours he asked for, e.g. ['more',
+       'most']. Anything else, greens and every cat track, is skiing he did not
+       ask for, and a route is charged for each minute of it. */
+    this.wantDiff = (opt.wantDiff && opt.wantDiff.length) ? opt.wantDiff.slice() : null;
+    this.noRoads = !!opt.noRoads;
     this.powder = !!opt.powder;
     /* A DAY HAS A CHARACTER, not just a skill band. His list: a groomer day,
        a powder day, a mogul day, a tree day, an off-the-beaten-path day, a
@@ -398,13 +403,19 @@
   Mountain.prototype.skiPaths = function (from, to, limit) {
     limit = limit || 40;
     var legs = this.legCap(), self = this;
-    var out = [], seen = {}, pq = [{c: 0, nodes: [from], runs: []}];
+    /* ON A DAY OF NAMED COLOURS THE SEARCH ITSELF LEANS AWAY FROM GREENS AND
+       CAT TRACKS. Ranking only the 40 fastest ways down could never find the
+       blue way down when the fast ones were all cat track, so the search
+       orders by time plus a surcharge for the skiing he did not ask for (c),
+       while the real minutes ride along untouched (m). */
+    var lean = !!(this.wantDiff || this.noRoads);
+    var out = [], seen = {}, pq = [{c: 0, m: 0, nodes: [from], runs: []}];
     while (pq.length && out.length < limit) {
       var mi = 0;
       for (var qi = 1; qi < pq.length; qi++) if (pq[qi].c < pq[mi].c) mi = qi;
       var cur = pq[mi]; pq.splice(mi, 1);
       var here = cur.nodes[cur.nodes.length - 1];
-      if (here === to && cur.nodes.length > 1) { out.push({minutes: cur.c, nodes: cur.nodes, runs: cur.runs}); continue; }
+      if (here === to && cur.nodes.length > 1) { out.push({minutes: cur.m, nodes: cur.nodes, runs: cur.runs}); continue; }
       var k = here + '|' + cur.nodes.length;
       if (k in seen && cur.c > seen[k]) continue;
       seen[k] = cur.c;
@@ -420,7 +431,8 @@
           for (var w2 = 0; w2 < NL2.length; w2++)
             if (NL2[w2][0] === last && NL2[w2][1] === first) return;
         }
-        pq.push({c: cur.c + L.minutes, nodes: cur.nodes.concat([L.to]),
+        var extra = lean ? L.minutes * 2.5 * unwantedShare(L.runs, self.wantDiff, self.noRoads) : 0;
+        pq.push({c: cur.c + L.minutes + extra, m: cur.m + L.minutes, nodes: cur.nodes.concat([L.to]),
                  runs: cur.runs.concat(L.runs)});
       });
     }
@@ -428,6 +440,29 @@
   };
 
   // ------------------------------------------------- the rule layers (2 to 4)
+  /* how much of a descent, by length, is skiing he did not ask for */
+  function unwantedShare(runs, want, noRoads) {
+    var tot = 0, bad = 0;
+    runs.forEach(function (r) {
+      var mi = first(D.len_mi, r, null), w = mi || 0.3, d = diffOf(r);
+      tot += w;
+      var isRoad = !!ROAD[d];
+      if (isRoad ? (want || noRoads) : (want && want.indexOf(d) < 0)) bad += w;
+    });
+    return tot ? bad / tot : 0;
+  }
+  Mountain.prototype.unwantedMi = function (runs) {
+    if (!this.wantDiff && !this.noRoads) return 0;
+    var want = this.wantDiff, noRoads = this.noRoads, bad = 0;
+    (runs || []).forEach(function (r) {
+      var d = diffOf(r), isRoad = !!ROAD[d];
+      if (isRoad ? (want || noRoads) : (want && want.indexOf(d) < 0)) bad += first(D.len_mi, r, null) || 0.3;
+    });
+    return bad;
+  };
+  Mountain.prototype.wantedShare = function (runs) {
+    return 1 - unwantedShare(runs, this.wantDiff, this.noRoads);
+  };
   function roadShare(runs) {
     var tot = 0, road = 0;
     runs.forEach(function (r) {
@@ -458,6 +493,14 @@
       if (dest === 'p21.base' || dest === 'cluster:blue_sky')
         return {cost: Infinity, fired: ['ROUTE-01']};
 
+    /* THE COLOURS HE ASKED FOR. Each minute of green or cat track on a
+       blues-and-blacks day costs two and a half more, so the route that stays
+       on blue and black wins whenever one exists. Still a cost, never a ban:
+       some ways home are only a cat track. */
+    if (this.wantDiff || this.noRoads) {
+      var us = unwantedShare(runs, this.wantDiff, this.noRoads);
+      if (us > 0) { cost += us * leg.minutes * 2.5; fired.push('not the skiing asked for'); }
+    }
     var rs = roadShare(runs);
     if (rs > 0) {
       var mult = (userVal('taste', 'USER-04', 'road_weight_multiplier')) || 1.5;

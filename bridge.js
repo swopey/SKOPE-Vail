@@ -1,4 +1,4 @@
-/* SKOPE bridge A17 - asks about lunch and breaks on every day, shows breaks, says when lunch had to move - 2026-12-18 */
+/* SKOPE bridge A18 - passes the colours asked for to the planner; asks lunch and breaks; shows breaks - 2026-12-18 */
 /*
   THE BRIDGE. His built screen on the outside, the real planner underneath.
 
@@ -18,7 +18,7 @@
   'use strict';
   var C, P, PR, READY = false, LAST = null, LIVE = null, DATA = null, TRAILS = null, PENDING = null, ASKED = false, LUNCHMISS = null, PENDDL = null, DLASKED = false;
   var FEEDT0 = Date.now(), LIVEIN = false, TRAILSIN = false, TRAILRAW = null, TRAILWHY = null;
-  var BUILDTAG = 'A17';
+  var BUILDTAG = 'A18';
   function FEEDSIN() { return LIVEIN && TRAILSIN; }
 
   var SYM = {e: '●', m: '■', b: '◆', x: '◆◆'};
@@ -512,6 +512,7 @@
              band: parsed.band || 4, areas: parsed.areas,
              powder: parsed.powder, season: 'early', lunch: parsed.lunch,
              lunchMin: parsed.lunchMin || undefined, breaks: parsed.breaks || undefined,
+             wantDiff: parsed.wantDiff || null, noRoads: !!parsed.noRoads,
              download: parsed.download || null,
              beam: parsed.areas && parsed.areas.length > 5 ? 40 : 24};
       // What is actually turning on the hill, if the feed answered in time.
