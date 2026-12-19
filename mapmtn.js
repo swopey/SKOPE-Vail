@@ -110,6 +110,35 @@
     el.textContent = msg;
   }
 
+  /* THE KEY BOX. Safari keeps the saved map key per browser, and it can
+     lose it (a new tab group, private browsing, or Safari clearing site
+     data). The planner map already asked for it again; this tab only said
+     "no key" and stopped. Now it asks right here, same as the planner, and
+     the key is saved on the phone only, never in a file. */
+  function askKey(h) {
+    say(null);
+    if (document.getElementById('mtn-key')) return;
+    var box = document.createElement('div');
+    box.id = 'mtn-key';
+    box.style.cssText = 'position:absolute;left:12px;right:12px;top:64px;z-index:9;' +
+      'background:rgba(46,42,68,.95);color:#fff;border-radius:13px;padding:14px;' +
+      'font:600 12px/1.45 -apple-system,system-ui,sans-serif';
+    box.innerHTML = '<div style="margin-bottom:8px">Paste your Mapbox key to show the mountain. It stays on this phone.</div>' +
+      '<input id="mtn-key-in" autocomplete="off" autocapitalize="off" spellcheck="false" ' +
+      'style="width:100%;box-sizing:border-box;padding:11px;border-radius:9px;border:1px solid rgba(255,255,255,.25);' +
+      'background:rgba(255,255,255,.1);color:#fff;font:inherit;font-size:16px">' +
+      '<button id="mtn-key-go" style="margin-top:9px;width:100%;padding:11px;border:0;border-radius:9px;' +
+      'background:#fff;color:#2E2A44;font:800 11px -apple-system,system-ui,sans-serif;letter-spacing:.12em">SAVE</button>';
+    h.appendChild(box);
+    document.getElementById('mtn-key-go').onclick = function () {
+      var v = document.getElementById('mtn-key-in').value.trim();
+      if (!v) return;
+      try { localStorage.setItem(KEY, v); } catch (e) {}
+      box.remove();
+      build();
+    };
+  }
+
   function build() {
     /* ONE MAP, NOT TWO. Opening the tab called this twice before the first
        map had finished loading, so two maps were made on top of each other.
@@ -117,7 +146,8 @@
        tried to add the lines twice ("already a source with ID vail"). */
     var h = host(); if (!h || ready || building) return;
     var tk = token();
-    if (!tk) { say('No map key saved on this phone yet.'); return; }
+    if (!tk) { askKey(h); return; }
+    var ask = document.getElementById('mtn-key'); if (ask) ask.remove();
     building = true;
     loadGL(function (err) {
       if (err || !root.mapboxgl) { building = false; say('Could not load the map library from api.mapbox.com.'); return; }
