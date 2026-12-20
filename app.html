@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8"/>
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"/>
-<title>SKOPE · three tabs + ACTIVE + STATISTICS v209</title>
+<title>SKOPE · three tabs + ACTIVE + STATISTICS v210</title>
 <meta name="claude:search" content="SKOPE is a ski-day planner for Vail Mountain. You type the day you want in plain words and it builds the whole day: which lifts in which order, the runs between them with turn-by-turn directions, lunch landed on time, and the ride home. It has tabs for home, the mountain report, the planner and statistics, and a live map that turns to face the way you are skiing. Pale lavender and alpenglow palette, Montserrat.">
 <link href="https://fonts.googleapis.com/css2?family=Montserrat:wght@400;500;600;700;800&display=swap" rel="stylesheet"/>
 <style>
@@ -9998,6 +9998,59 @@ input, textarea, select,
 /* once the real map is up, his placeholder caption is hidden by the map
    module itself; this just keeps the grid lines from showing through */
 .mtsc .mtmap #mtn-gl + *{pointer-events:none}
+
+/* ══════════════════════════════════════════════════════════════════════════
+   v210 · MOUNTAIN AND SKOPE WEAR HOME'S ELEVATION
+   One pass, every screen. Home is the reference: solid white cards that lift
+   off the page, the 16px gutter, the two-line section header, and squared
+   12px buttons (filled + outlined). Nothing else changes.
+   ══════════════════════════════════════════════════════════════════════════ */
+:root { --hm-lift: 0 1px 2px rgba(45,42,69,.07), 0 6px 18px rgba(45,42,69,.08);
+        --hm-edge: 1px solid rgba(104,92,166,.18) }
+
+/* 1 · THE GUTTER: Home's cards sit 16px in, so Mountain's do too */
+.mtsc .mtpad { padding-left:16px !important; padding-right:16px !important }
+
+/* 2 · EVERY CARD LIFTS: solid white, Home's hairline, Home's shadow */
+.mtsc .mtcard,
+.mtsc #mt-rep .mtcard.mtreport,
+.sh .res,
+.det .rows { background:#fff !important; border:var(--hm-edge) !important;
+             border-radius:16px !important; box-shadow:var(--hm-lift) !important }
+.mtsc .mtcard,.sh .res,.det .rows { overflow:hidden }
+.det .rows { padding:2px 14px !important; margin-top:14px }
+.det .rows > div:last-child { border-bottom:none !important }
+#daycard { box-shadow:var(--hm-lift) !important; border:var(--hm-edge) !important;
+           border-radius:16px !important; overflow:hidden }
+#daycard .skbody { background:#fff }
+.mtsc .mtalert,.det .mtnote { box-shadow:0 1px 3px rgba(45,42,69,.14) !important }
+
+/* the two meters become one card, the same as Home's conditions card */
+.mtsc .mtmeters { background:#fff; border:var(--hm-edge); border-radius:16px;
+                  box-shadow:var(--hm-lift); padding:15px 14px 16px !important;
+                  margin:0 0 4px !important }
+
+/* 3 · SECTION HEADER = HOME'S: caps title, the note on a line under it */
+.mtsc .mthead { flex-wrap:wrap; row-gap:0 }
+.mtsc .mthead b { font-size:13px !important; font-weight:800; letter-spacing:.11em !important; color:#464E68 }
+.mtsc .mthead em { order:3; flex-basis:100%; display:block; margin-top:5px;
+                   font-style:normal; font-size:8.5px !important; font-weight:800 !important;
+                   letter-spacing:.12em !important; text-transform:uppercase; color:#938DA6 !important; line-height:1.4 }
+.mtsc .mtmeters .mthead b { font-size:11px !important }
+.sh .lead { font-size:13px !important; font-weight:800 !important; letter-spacing:.11em !important;
+            color:#464E68 !important; margin-top:26px !important; margin-bottom:12px !important }
+
+/* 4 · BUTTONS ARE HOME'S: 12px corners, 44 tall, filled + outlined */
+.mtsc .mtcta { width:100% !important; height:44px !important; border-radius:12px !important;
+               font-size:10px !important; letter-spacing:.13em !important; margin-top:16px !important }
+.det .mtpair button { border-radius:12px !important; height:44px !important;
+                      font-size:10px !important; font-weight:800 !important; letter-spacing:.13em !important }
+.det .mtpair button:not(.go) { background:transparent !important; border:1.33px solid rgba(46,42,68,.16) !important;
+                               color:#6E6885 !important }
+
+/* v210b · the meters card: the top gap is the bottom gap (17px), his note */
+.mtsc .mtmeters > div:first-child .mthead { margin-top:0 !important }
+.mtsc .mtmeters { padding-top:16px !important }
 </style></head><body>
 
 <div class="phone">
