@@ -271,6 +271,13 @@
       for (var z = 0; z + 1 < L.r.length; z++)
         for (var y = 0; y < NL.length; y++)
           if (NL[y][0] === L.r[z] && NL[y][1] === L.r[z + 1]) return;
+      /* WHISKEY JACK OFF #14 GOES TO SUN UP BOWL OR NOWHERE. A leg that
+         uses it without carrying on into Sun Up Bowl or Sleepytime Road is
+         taken out of the mountain, so no lap, transfer or lunch route can
+         ever be built from it (Sourdough, Boomer and Tin Pants still get you
+         down off the top of #14). */
+      if (L.r.indexOf('Whiskey Jack (top of 14)') >= 0 &&
+          !L.r.some(function (r) { return r === 'Sleepytime Road' || /^Sun Up Bowl/.test(r); })) return;
       (ski[L.f] = ski[L.f] || []).push({from: L.f, to: L.t, minutes: L.m, runs: L.r});
     });
     this.ski = ski;
@@ -511,6 +518,15 @@
     var runs = leg.runs, fired = [], cost = leg.minutes, band = this.band;
     var styleSet = this.styleSet;
     if (!ceilingOk(runs, band)) return {cost: Infinity, fired: ['USER-01']};
+
+    /* WHISKEY JACK OFF THE TOP OF #14 IS ONLY A WAY INTO SUN UP BOWL.
+       His rule: it exists to reach Sun Up Bowl and Sleepytime Road, nothing
+       else. Banned here, the one place every path is judged (laps, getting
+       across, the way to lunch), unless the same path carries on into Sun
+       Up Bowl or Sleepytime Road. */
+    if (runs.indexOf('Whiskey Jack (top of 14)') >= 0 &&
+        !runs.some(function (r) { return r === 'Sleepytime Road' || /^Sun Up Bowl/.test(r); }))
+      return {cost: Infinity, fired: ['WJ-14 access only']};
 
     // ROUTE-01, a ban and not a penalty: nobody at band 3 or above scoots a
     // road across the mountain, and there is no ski alternative, so the planner
