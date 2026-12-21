@@ -336,7 +336,8 @@
       var rest = card.querySelector('.sum');
       if (rest) {
         var tail = rest.childNodes[rest.childNodes.length - 1];
-        var extra = areasIn(plan) + ' areas, cleared one at a time rather than criss-crossed.';
+        var nA = areasIn(plan);
+        var extra = nA > 1 ? nA + ' areas, cleared one at a time rather than criss-crossed.' : '';
         extra += ' ' + liveLine(req);
         if (audit.note.length) extra += ' ' + audit.note.join(' ');
         if (audit.bad.length) extra += ' Check: ' + audit.bad.join('; ');
@@ -1153,7 +1154,8 @@
              date: todayISO(),
              groomedRuns: (TRAILS && !TRAILS.stale && TRAILS.groomed) ? TRAILS.groomed.slice() : [],
              groomFocus: parsed.groomFocus || null,
-             repeatCap: parsed.groomFocus === 'varied' ? 2 : undefined};
+             repeatCap: parsed.variety ? 1 : parsed.groomFocus === 'varied' ? 2 : undefined,
+             order: parsed.order || null, groomOrder: parsed.groomOrder || null, variety: !!parsed.variety};
       if (!ISEDIT && !PENDING) { DAYID = String(Date.now()); learnFrom(text); }
       LEARNNOTE = applyLearned(req, text);
       // What is actually turning on the hill, if the feed answered in time.

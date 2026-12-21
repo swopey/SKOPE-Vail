@@ -150,6 +150,55 @@
     if (/\bgame creek\b/.test(t)) areas.push('Game Creek Bowl');
     if (/\bnortheast\b|\bnorthwoods\b|\bhighline\b|\bsourdough\b/.test(t)) areas.push('Northeast Bowl');
     if (/\bevery (single )?(lift|chair)\b|\ball (the )?lifts\b|\bchairlift challenge\b/.test(t)) areas = null;
+    /* WHEN, NOT ONLY WHERE. His call (2026-12-20): "I want to ski
+       Northwoods first thing" and "Northwoods and Game Creek in the morning,
+       then whatever after" are ORDERS, not the whole day. A place or run
+       named next to first thing / morning / afternoon decides when it is
+       skied, and the rest of the day stays open. */
+    function areasIn(s) {
+      var a = [];
+      if (/\bfront side\b|\bfrontside\b/.test(s)) a = a.concat(FRONT);
+      if (/\bback bowls?\b|\bsun up\b|\bsun down\b|\bchina\b|\btea ?cup\b|\bmongolia\b|\bsiberia\b/.test(s)) a = a.concat(BACK);
+      if (/\bblue sky\b/.test(s)) a = a.concat(BLUE_SKY);
+      if (/\bgame creek\b/.test(s)) a.push('Game Creek Bowl');
+      if (/\bnortheast\b|\bnorthwoods\b|\bhighline\b|\bsourdough\b/.test(s)) a.push('Northeast Bowl');
+      return a.filter(function (x, i) { return a.indexOf(x) === i; });
+    }
+    var FIRSTW = /\bfirst thing\b|\bfirst (?:run|lap|up|off)\b|\bto start(?: (?:with|off|the day))?\b|\bstart(?:ing)? (?:with|off|the day)\b|\bright away\b|\bfirst chair\b|\bopen (?:with|the day)\b/;
+    var AMW = /\bmorning\b|\bbefore lunch\b|\bin the am\b/;
+    var PMW = /\bafternoon\b|\bafter lunch\b|\bin the pm\b|\bend (?:the day )?(?:with|on)\b|\bto finish\b|\blast run\b/;
+    var half0 = /\bhalf[- ]?day\b|\b(?:morning|afternoon)\s+only\b|\b(?:only|just)\s+(?:have|got)?\s*(?:the\s+)?(?:morning|afternoon)\b/.test(t);
+    var rest = t, order = {};
+    var clauses = t.split(/[,.;!?]|\band then\b|\bthen\b|\bafter that\b/);
+    clauses.forEach(function (c) {
+      var k = FIRSTW.test(c) ? 'first' : (!half0 && AMW.test(c)) ? 'am' : (!half0 && PMW.test(c)) ? 'pm' : null;
+      if (!k) return;
+      var o = order[k] = order[k] || {areas: [], runs: [], groom: false};
+      areasIn(c).forEach(function (a) { if (o.areas.indexOf(a) < 0) o.areas.push(a); });
+      if (/\bgroom/.test(c)) o.groom = true;
+      o.clause = (o.clause || '') + c;
+      rest = rest.replace(c, ' ');
+    });
+    if (Object.keys(order).length) {
+      req.order = order;
+      /* areas named only in an ordered clause do not shrink the day */
+      var restAreas = areas.length ? (function () {
+        var a2 = [];
+        if (/\bfront side\b|\bfrontside\b|\bfront\b/.test(rest)) a2 = a2.concat(FRONT);
+        if (/\bback bowls?\b|\bbowls?\b|\bsun up\b|\bsun down\b|\bchina\b|\btea ?cup\b|\bmongolia\b|\bsiberia\b/.test(rest)) a2 = a2.concat(ACCESS, BACK);
+        if (/\bblue sky\b/.test(rest)) a2 = a2.concat(ACCESS, BACK.slice(1), BLUE_SKY);
+        if (/\bgame creek\b/.test(rest)) a2.push('Game Creek Bowl');
+        if (/\bnortheast\b|\bnorthwoods\b|\bhighline\b|\bsourdough\b/.test(rest)) a2.push('Northeast Bowl');
+        return a2;
+      }()) : [];
+      areas = restAreas;
+      /* a grooming report named only for the morning is a morning thing */
+      if (req.groomFocus && !(order.first || {}).groom && !(order.am || {}).groom && !(order.pm || {}).groom) {}
+      else if (req.groomFocus) req.groomOrder = (order.am && order.am.groom) ? 'am' : (order.first && order.first.groom) ? 'first' : 'pm';
+    }
+    /* VARIETY MEANS VARIETY: as many different lines as the day holds */
+    if (/\bvariety\b|\bvaried\b|\bmix (?:it|things) up\b|\bswitch (?:it|things) up\b|\bdifferent (?:runs|lines|stuff|terrain)\b|\bno repeats?\b|\bdon'?t repeat\b|\bnever the same\b|\ba (?:bit|little) of everything\b|\ball over the mountain\b/.test(t))
+      req.variety = true;
     if (areas && areas.length) {
       req.areas = areas.filter(function (a, i) { return areas.indexOf(a) === i; });
     }
@@ -365,6 +414,12 @@
         if (STOP[r.toLowerCase()]) return;
         if (new RegExp('\\b' + r.toLowerCase().replace(/[^a-z0-9 ]/g, '.?') + '\\b').test(t))
           req.asked.push(r);
+      });
+      if (req.order) Object.keys(req.order).forEach(function (k) {
+        var o = req.order[k], c = ' ' + o.clause + ' ';
+        req.asked.forEach(function (r) {
+          if (new RegExp('\\b' + r.toLowerCase().replace(/[^a-z0-9 ]/g, '.?') + '\\b').test(c) && o.runs.indexOf(r) < 0) o.runs.push(r);
+        });
       });
     }
     return req;

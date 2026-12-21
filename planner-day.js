@@ -412,6 +412,13 @@
     M._groomed = {};
     (req.groomedRuns || []).forEach(function (r) { M._groomed[r] = 1; });
     M._groomFocus = req.groomFocus || null;
+    /* a grooming report he tied to the morning (or first thing, or the
+       afternoon) only pulls on the chairs of the areas he named with it */
+    M._groomLifts = null;
+    if (req.groomFocus && req.groomOrder && req.order && req.order[req.groomOrder] && (req.order[req.groomOrder].areas || []).length) {
+      M._groomLifts = {};
+      req.order[req.groomOrder].areas.forEach(function (a) { (AREAS()[a] || []).forEach(function (p) { M._groomLifts[p] = 1; }); });
+    }
     M._powder = !!req.powder;
     M._spring = isSpring(req.date) && !req.powder;
     M._cap = req.repeatCap || 3;
@@ -433,7 +440,7 @@
       });
       var v = best;
       if (!n) return v;
-      if (M._groomFocus) v += 2 * groom / n;
+      if (M._groomFocus && (!M._groomLifts || M._groomLifts[pid])) v += 2 * groom / n;
       if (M._powder) {
         v += 1.5 * pow / n + star * 1.5;
         /* his powder rule: the back bowls are THE thing, Sun Down most of all */
@@ -782,6 +789,16 @@
           state.riseExtra = (state.riseExtra || 0) + st.rise;
         }
       }
+      if (state.am && state.am.left > 0 && !(state.lunchDone && (pins.stops || []).length) && clock < state.am.until - 12) {
+        var shareA = (state.am.until - clock) / state.am.left;
+        if (shareA > 12) {
+          var cntA = seenPlus(state.allRows || [], rows);
+          var stA = stretch(M, bn, clock, clock + shareA - 8, cntA, rows, 0, bn, 6, true);
+          clock = stA.clock;
+          state.riseExtra = (state.riseExtra || 0) + stA.rise;
+        }
+        state.am.left--;
+      }
       if (clock > M.closes(pid)) return null;
       var r = M.ride(pid, clock);
       rows.push({kind: 'lift', pid: pid, at: clock, rise: r.rise, queue: r.queue});
@@ -893,6 +910,32 @@
     return {rows: rows, clock: c, node: dest, rise: rise};
   }
 
+  function mountainFor(req) {
+    var M = mountainBare(req);
+    M._dl = req.download || null;
+    M._fav = {};
+    (req.favRuns || []).forEach(function (r) { M._fav[r] = 1; });
+    likeSetup(M, req);
+    M._capOv = req.liftCapOverride || null;
+    M._avoid = {};
+    (req.avoidRuns || []).forEach(function (r) { M._avoid[r] = 1; });
+    return M;
+  }
+  function mountainBare(req) {
+    return new C.Mountain({band: req.band || 4, powder: !!req.powder,
+                            season: req.season || 'late',
+                            closedLifts: req.closedLifts || [],
+                            closedRuns: req.closedRuns || [],
+                            openOnly: req.openOnly || null,
+                            liveWaits: req.liveWaits || null,
+                            liveHours: req.liveHours || null,
+                            liveAt: (typeof req.liveAt === 'number') ? req.liveAt : null,
+                            style: req.style || null,
+                            lapLifts: req.lapLifts || [],
+                            wantRuns: req.wantRuns || [],
+                            groomedRuns: req.groomedRuns || [],
+                            wantDiff: req.wantDiff || defaultColours(req.band || 4), noRoads: !!req.noRoads});
+  }
   function buildOnce(req) {
     var M = new C.Mountain({band: req.band || 4, powder: !!req.powder,
                             season: req.season || 'late',
@@ -1006,6 +1049,15 @@
       perms[nmS] = [[]];
     });
 
+    var OR = req.order || {};
+    var FIRSTA = [].concat(((OR.first && !(OR.first.runs || []).length) ? OR.first.areas : []) || [], (OR.am || {}).areas || []);
+    var LASTA = ((OR.pm || {}).areas || []).filter(function (a) { return FIRSTA.indexOf(a) < 0; });
+    var AMUNTIL = null;
+    if (OR.am && (OR.am.areas || []).length) {
+      var lw0 = pins.stops.length ? pins.stops[0].want : null;
+      AMUNTIL = (lw0 && lw0 < 14 * 60) ? lw0 - 15 : 12 * 60;
+    }
+    function inList(n, L) { return L.some(function (x) { return n === x || n.indexOf(x) >= 0; }); }
     var beamWidth = req.beam || 24, full = (1 << names.length) - 1;
     var layer = {};
     layer[0] = [{sc: 0, clock: t0, node: start, rows: [], rise: 0, lunchDone: !pins.stops.length, lunchAt: null,
@@ -1018,7 +1070,17 @@
         layer[mask].forEach(function (S) {
           names.forEach(function (a, i) {
             if (+mask & (1 << i)) return;
+            /* HIS ORDER. Areas he wants first (first thing, the morning) are
+               swept before any other area; areas he wants last (the
+               afternoon) after every other one. A lunch stop sits wherever
+               its time puts it. */
+            if (!(a in stopName)) {
+              var isF = inList(a, FIRSTA), isL = inList(a, LASTA);
+              if (!isF && FIRSTA.length && names.some(function (n2, j) { return !(+mask & (1 << j)) && inList(n2, FIRSTA); })) return;
+              if (isL && names.some(function (n2, j) { return !(+mask & (1 << j)) && !(n2 in stopName) && !inList(n2, LASTA) && !inList(n2, FIRSTA); })) return;
+            }
             perms[a].forEach(function (seq) {
+              if (seq === SKIPAREA && (inList(a, FIRSTA) || inList(a, LASTA))) return;
               var st = {lunchDone: S.lunchDone, lunchAt: S.lunchAt, si: S.si, stopAt: S.stopAt,
                         used: Object.assign({}, S.used), allRows: S.rows,
                         exitPref: S.exitPref, exitAt: S.exitAt,
@@ -1032,6 +1094,16 @@
               } else if (seq === SKIPAREA) {
                 w = {rows: [], clock: S.clock, node: S.node, rise: 0, skipped: true};
               } else {
+                /* THE MORNING IS THEIRS. Areas he named for the morning get the
+                   morning: their chairs share the time until lunch (or noon),
+                   lapped, before the day moves on. */
+                if (AMUNTIL && (OR.am.areas || []).some(function (x) { return a === x || a.indexOf(x) >= 0; })) {
+                  var leftN = seq.length;
+                  names.forEach(function (n2, j) {
+                    if (j !== i && !(+mask & (1 << j)) && inList(n2, OR.am.areas) && groups[n2]) leftN += groups[n2].length;
+                  });
+                  st.am = {until: AMUNTIL, left: leftN};
+                }
                 w = walkArea(M, S.node, S.clock, seq, pins, st);
               }
               if (!w) return;
@@ -1445,7 +1517,74 @@
   }
 
   function build(req) {
+    /* VARIETY: every line once, as far as the day allows */
+    if (req.variety && !req.repeatCap) { var rv = {}; for (var kv in req) rv[kv] = req[kv]; rv.repeatCap = 1; req = rv; }
+    var OR = req.order || {};
+    if (OR.first && (OR.first.runs || []).length && !req.__opened) {
+      var fp = buildFirst(req, OR.first.runs);
+      if (fp) return fp;
+    }
     return capRepeats(build0(req), req);
+  }
+  /* FIRST THING MEANS FIRST. "I want to ski Northwoods first thing": the
+     quickest way from the start to a chair that has that run as a way down,
+     that run as the first real descent of the day, and the rest of the day
+     built on from the bottom of it. */
+  function buildFirst(req, runs) {
+    var M = mountainFor(req);
+    var start = C.place(req.start), t0 = mins(req.startTime || '08:30');
+    if (!start) return null;
+    var want = runs.map(baseName), best = null;
+    Object.keys(D().pods || {}).forEach(function (p) {
+      if ((D().pods[p] || {}).down || D().ops.beginner_only_lifts.indexOf(p) >= 0) return;
+      if ((req.closedLifts || []).indexOf(p) >= 0) return;
+      var top = M.topOf(p), bn = M.boardOf[p];
+      if (!top || !bn) return;
+      /* the run by its own name first: "Northwoods" is Northwoods, not
+         Northwoods (Yeti's Face); the base name only when no line has it */
+      /* every way down from this chair that holds the run: back to the
+         chair, or on to wherever the run itself comes out */
+      var ends = {}; ends[bn] = 1;
+      (D().legs || []).forEach(function (lg) { if (lg.r.some(function (x) { return runs.indexOf(x) >= 0 || want.indexOf(baseName(x)) >= 0; })) ends[lg.t] = 1; });
+      var all = [];
+      Object.keys(ends).forEach(function (e) { (M.lapLines(top, e, 30) || []).forEach(function (L) { all.push({runs: L.runs, minutes: L.minutes, to: e}); }); });
+      var Ls = all.filter(function (L) { return runs.every(function (r) { return L.runs.indexOf(r) >= 0; }); });
+      if (!Ls.length) Ls = all.filter(function (L) {
+        return want.every(function (b) { return L.runs.some(function (x) { return baseName(x) === b; }); });
+      });
+      if (!Ls.length) return;
+      Ls.sort(function (x, y) { return x.minutes - y.minutes; });
+      var L = Ls[0], seg = [], c = t0, rise = 0;
+      if (start !== bn) {
+        var tr = travel(M, start, bn, c);
+        if (!tr) return;
+        /* the way there must not already ski the run: then THAT is first */
+        var a = movesToRows(tr.moves, c, seg); c = a.c; rise += a.rise;
+      }
+      if (c < M.opens(p)) c = M.opens(p);
+      if (c > M.closes(p)) return;
+      var rd = M.ride(p, c);
+      seg.push({kind: 'lift', pid: p, at: c, rise: rd.rise, queue: rd.queue, lap: true});
+      rise += rd.rise; c = rd.top;
+      seg.push({kind: 'ski', runs: L.runs.slice(), at: c}); c += L.minutes;
+      /* the quickest to the bottom of the run wins, and a way there that
+         skis anything first loses to one that does not */
+      var pre = seg.filter(function (x) { return x.kind === 'ski'; }).length - 1;
+      var key = c + 25 * Math.max(0, pre);
+      if (!best || key < best.key) best = {seg: seg, c: c, key: key, rise: rise, node: L.to};
+    });
+    if (!best) return null;
+    var r2 = {}; for (var k in req) r2[k] = req[k];
+    r2.__opened = true;
+    r2.start = best.node;
+    var tt = Math.round(best.c);
+    r2.startTime = ('0' + Math.floor(tt / 60)).slice(-2) + ':' + ('0' + (tt % 60)).slice(-2);
+    r2.breaks = (req.breaks || []).filter(function (b) { return b && b[1] && mins(b[1]) > tt; });
+    var rest = build(r2);
+    if (!rest) return null;
+    var rows = tidy(best.seg).concat(rest.rows);
+    return {rows: rows, rise: best.rise + rest.rise, finish: rest.finish, lunchAt: rest.lunchAt,
+            M: rest.M, lunchMoved: rest.lunchMoved, lunchDropped: rest.lunchDropped, opened: runs};
   }
   function build0(req) {
     var first = buildOnce(req);
