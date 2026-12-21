@@ -182,6 +182,13 @@
       var o = order[k] = order[k] || {areas: [], runs: [], groom: false};
       areasIn(c).forEach(function (a) { if (o.areas.indexOf(a) < 0) o.areas.push(a); });
       if (/\bgroom/.test(c)) o.groom = true;
+      /* a pod named by its chair: Northwoods is #11, Sourdough #14, Highline #10.
+         Its chair goes first in that area, in the order he said them */
+      var PODW = [[/\bnorthwoods\b/, 'p11'], [/\bsourdough\b/, 'p14'], [/\bhighline\b/, 'p10']];
+      o.lifts = o.lifts || [];
+      PODW.map(function (pw) { var m = pw[0].exec(c); return m ? {i: m.index, p: pw[1]} : null; })
+          .filter(Boolean).sort(function (x, y) { return x.i - y.i; })
+          .forEach(function (h) { if (o.lifts.indexOf(h.p) < 0) o.lifts.push(h.p); });
       o.clause = (o.clause || '') + c;
       rest = rest.replace(c, ' ');
     });
@@ -426,6 +433,13 @@
         req.asked.forEach(function (r) {
           if (new RegExp('\\b' + r.toLowerCase().replace(/[^a-z0-9 ]/g, '.?') + '\\b').test(c) && o.runs.indexOf(r) < 0) o.runs.push(r);
         });
+        /* the run only opens the day when it is the first thing he named */
+        var runAt = Math.min.apply(null, o.runs.map(function (r) { var m = new RegExp('\\b' + r.toLowerCase().replace(/[^a-z0-9 ]/g, '.?') + '\\b').exec(c); return m ? m.index : 1e9; }).concat([1e9]));
+        var placeAt = 1e9;
+        [/\bgame creek\b/, /\bsourdough\b/, /\bhighline\b/, /\bnortheast\b/, /\bback bowls?\b/, /\bblue sky\b/, /\bsun (?:up|down)\b/, /\bfront ?side\b/, /\bchina\b/, /\btea ?cup\b/].forEach(function (re) {
+          var m = re.exec(c); if (m && m.index < placeAt) placeAt = m.index;
+        });
+        o.runFirst = runAt <= placeAt;
       });
     }
     return req;

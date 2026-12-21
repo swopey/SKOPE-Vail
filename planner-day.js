@@ -790,14 +790,22 @@
         }
       }
       if (state.am && state.am.left > 0 && !(state.lunchDone && (pins.stops || []).length) && clock < state.am.until - 12) {
-        var shareA = (state.am.until - clock) / state.am.left;
+        var wA = state.am.w ? state.am.w(pid) : 1;
+        var shareA = (state.am.until - clock) * wA / state.am.left;
+        /* a pod he named takes the time, the others in its area only bleed
+           in: about twenty minutes each */
+        if (state.am.named && state.am.named.length) {
+          var oth = state.am.othersLeft || 0;
+          if (wA > 1) shareA = (state.am.until - clock) - 20 * oth;
+          else { shareA = Math.min(20, state.am.until - clock); state.am.othersLeft = Math.max(0, oth - 1); }
+        }
         if (shareA > 12) {
           var cntA = seenPlus(state.allRows || [], rows);
-          var stA = stretch(M, bn, clock, clock + shareA - 8, cntA, rows, 0, bn, 6, true);
+          var stA = stretch(M, bn, clock, clock + shareA - 8, cntA, rows, 0, bn, wA > 1 ? 40 : 6, true);
           clock = stA.clock;
           state.riseExtra = (state.riseExtra || 0) + stA.rise;
         }
-        state.am.left--;
+        state.am.left -= wA;
       }
       if (clock > M.closes(pid)) return null;
       var r = M.ride(pid, clock);
@@ -1062,6 +1070,19 @@
     }
     function rankIn(n, L) { for (var q = 0; q < L.length; q++) if (n === L[q] || n.indexOf(L[q]) >= 0) return q; return 99; }
     function inList(n, L) { return L.some(function (x) { return n === x || n.indexOf(x) >= 0; }); }
+    /* HIS POD ORDER inside an area: "Northwoods" is the #11 pod, so in
+       Northeast Bowl #11 comes before Sourdough #14 */
+    var podFirst = [].concat((OR.first || {}).lifts || [], (OR.am || {}).lifts || []);
+    if (podFirst.length) names.forEach(function (a) {
+      if (a in stopName) return;
+      var keep = perms[a].filter(function (seq) {
+        if (seq === SKIPAREA) return true;
+        var named = podFirst.filter(function (p) { return seq.indexOf(p) >= 0; });
+        for (var q = 0; q < named.length; q++) if (seq[q] !== named[q]) return false;
+        return true;
+      });
+      if (keep.some(function (x) { return x !== SKIPAREA; })) perms[a] = keep;
+    });
     var beamWidth = req.beam || 24, full = (1 << names.length) - 1;
     var layer = {};
     layer[0] = [{sc: 0, clock: t0, node: start, rows: [], rise: 0, lunchDone: !pins.stops.length, lunchAt: null,
@@ -1111,11 +1132,20 @@
                    morning: their chairs share the time until lunch (or noon),
                    lapped, before the day moves on. */
                 if (AMUNTIL && (OR.am.areas || []).some(function (x) { return a === x || a.indexOf(x) >= 0; })) {
-                  var leftN = seq.length;
+                  /* EACH MORNING AREA GETS ITS SHARE of the time to lunch
+                     (or noon). Inside an area, the pod he named takes it and
+                     the other chairs there only bleed in: a named chair
+                     counts three times */
+                  var amLeft = 1;
                   names.forEach(function (n2, j) {
-                    if (j !== i && !(+mask & (1 << j)) && inList(n2, OR.am.areas) && groups[n2]) leftN += groups[n2].length;
+                    if (j !== i && !(+mask & (1 << j)) && inList(n2, OR.am.areas)) amLeft++;
                   });
-                  st.am = {until: AMUNTIL, left: leftN};
+                  var untilA = S.clock + Math.max(0, AMUNTIL - S.clock) / amLeft;
+                  var wOf = function (p) { return podFirst.indexOf(p) >= 0 ? 3 : 1; };
+                  var leftN = 0, othN = 0;
+                  seq.forEach(function (p) { leftN += wOf(p); if (podFirst.indexOf(p) < 0) othN++; });
+                  var hasNamed = seq.some(function (p) { return podFirst.indexOf(p) >= 0; });
+                  st.am = {until: untilA, left: leftN, w: wOf, named: hasNamed ? podFirst : [], othersLeft: othN};
                 }
                 w = walkArea(M, S.node, S.clock, seq, pins, st);
               }
@@ -1557,8 +1587,13 @@
     /* VARIETY: every line once, as far as the day allows */
     if (req.variety && !req.repeatCap) { var rv = {}; for (var kv in req) rv[kv] = req[kv]; rv.repeatCap = 1; req = rv; }
     var OR = req.order || {};
-    if (OR.first && (OR.first.runs || []).length && !req.__opened) {
-      var fp = buildFirst(req, OR.first.runs);
+    /* a run named first thing opens the day, and so does a run named for
+       the morning: "Northwoods and Game Creek in the morning" starts on
+       Northwoods, then the rest of those areas */
+    var openRuns = (OR.first && (OR.first.runs || []).length) ? OR.first.runs :
+                   (OR.am && (OR.am.runs || []).length && OR.am.runFirst) ? OR.am.runs.slice(0, 1) : null;
+    if (openRuns && !req.__opened) {
+      var fp = buildFirst(req, openRuns);
       if (fp) return fp;
     }
     return capRepeats(build0(req), req);
