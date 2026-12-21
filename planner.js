@@ -789,8 +789,19 @@
            Wild > Showboat" is not "Showboat" with an opener: Deuce's Wild is
            its own run that funnels into the Showboat runout, the way the
            whole east side of Game Creek does (2026-12-20). */
-        if (sh.join('>') === lo.slice(lo.length - sh.length).join('>') &&
-            (ROAD[diffOf(sh[0])] || diffOf(sh[0]) === 'easiest' || sh.length > 1)) { clash = j; break; }
+        /* FUNNEL RUNS ARE A SHARED TAIL, NOT THE LAP (2026-12-21). Showboat,
+           Sun Down Catwalk, Poppyfields: many runs end on them, so ending on
+           the same one never makes two laps the same. A longer line only
+           folds into a shorter one when the extra front piece is a cat track
+           or green, or the shorter one itself starts on a cat track (Yeti's
+           Face > Timberline Catwalk > Northwoods vs Timberline Catwalk >
+           Northwoods). */
+        if (sh.join('>') === lo.slice(lo.length - sh.length).join('>')) {
+          var extra = lo.slice(0, lo.length - sh.length);
+          var flatOnly = extra.every(function (r) { var dd = diffOf(r); return ROAD[dd] || dd === 'easiest'; });
+          var shRoad = ROAD[diffOf(sh[0])] || diffOf(sh[0]) === 'easiest';
+          if (flatOnly || shRoad) { clash = j; break; }
+        }
         if (mainB && mainOf(a) === mainB) { clash = j; break; }
       }
       var item = {minutes: pc.minutes + Math.max(0, p.runs.length - 1) * D.ops.buffer.stop * this.stopScale(),
