@@ -547,7 +547,10 @@
       var bt = this.blueTax(runs);
       if (bt > 0) cost += bt * leg.minutes * 0.8;
     }
-    if (this._avoid) runs.forEach(function (r) { if (this._avoid[r]) { cost += 60; fired.push('taken out: ' + r); } }, this);
+    /* A RUN HE TAKES OUT IS OUT. "No S. Rim. Period." (2026-12-20) */
+    if (this._avoid && runs.some(function (r) { return this._avoid[r]; }, this)) return {cost: Infinity, fired: ['taken out']};
+    /* CHAIR 7 LINE NEVER POPS UP UNLESS HE NAMES IT (2026-12-20) */
+    if (runs.indexOf('Chair 7 Line') >= 0 && !(this._fav && this._fav['Chair 7 Line'])) return {cost: Infinity, fired: ['Chair 7 Line only when asked']};
     /* A LIFT LINE IS NEVER THE WAY SOMEWHERE. His rule (2026-12-19): "It's
        not required to take the lift line", there is always a real run to the
        next chair. So when the planner is only getting from A to B (off a

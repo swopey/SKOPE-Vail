@@ -176,6 +176,22 @@
     var half0 = /\bhalf[- ]?day\b|\b(?:morning|afternoon)\s+only\b|\b(?:only|just)\s+(?:have|got)?\s*(?:the\s+)?(?:morning|afternoon)\b/.test(t);
     var rest = t, order = {};
     var clauses = t.split(/[,.;!?]|\band then\b|\bthen\b|\bafter that\b/);
+    /* "FIRST GAME CREEK LAP DEALER'S CHOICE" is about one lap, not the start
+       of the day: those clauses are kept for the planner as firstLaps */
+    var FL = [[/\bgame creek\b/, 'p7'], [/\bwildwood\b/, 'p3'], [/\bnorthwoods\b/, 'p11'], [/\bsourdough\b/, 'p14'],
+              [/\bmountain ?top\b/, 'p4'], [/\bavanti\b/, 'p2'], [/\bhighline\b/, 'p10'], [/\bborn free\b/, 'p8'],
+              [/\borient\b/, 'p21'], [/\bpride\b/, 'p26'], [/\btea ?cup\b/, 'p36'], [/\bsun ?up\b/, 'p9'], [/\bsun ?down\b/, 'p17']];
+    var flClause = function (c) { return /\bfirst\b/.test(c) && /\blaps?\b/.test(c) && FL.some(function (f) { return f[0].test(c); }); };
+    req.firstLaps = [];
+    clauses = clauses.filter(function (c) {
+      if (!flClause(c)) return true;
+      var hit = FL.filter(function (f) { return f[0].test(c); });
+      var m0 = hit.map(function (f) { var m = f[0].exec(c); return {i: m.index, p: f[1]}; }).sort(function (a, b) { return b.i - a.i; })[0];
+      var nW = {one: 1, two: 2, three: 3, four: 4, couple: 2}, nm = /\b(\d|one|two|three|four|couple)\b/.exec(c);
+      req.firstLaps.push({pid: m0.p, clause: c, n: nm ? (nW[nm[1]] || +nm[1] || 1) : (/\bback[- ]to[- ]back\b/.test(c) ? 2 : 1)});
+      rest = rest.replace(c, ' ');
+      return false;
+    });
     clauses.forEach(function (c) {
       var k = FIRSTW.test(c) ? 'first' : (!half0 && AMW.test(c)) ? 'am' : (!half0 && PMW.test(c)) ? 'pm' : null;
       if (!k) return;
@@ -357,6 +373,11 @@
        long he sits (20 minutes unless he says, "30 minute break"). A day
        can have lunch and breaks both. */
     function howLong(x) {
+      /* "an hour and 15 minutes", "1 hour 15", "hour and a half", "1h15" */
+      var hm = x.match(/\b(?:an|one|1)\s*(?:hour|hr|h)\s*(?:and\s*)?(?:a\s+)?(half|\d{1,2})\s*(?:min|mins|minute|minutes)?\b/);
+      if (hm) return Math.min(180, 60 + (hm[1] === 'half' ? 30 : +hm[1]));
+      var h2 = x.match(/\b(two|2)\s*hours?\b/);
+      if (h2) return 120;
       var m = x.match(/\b(\d{1,3})\s*(?:-|\s)?\s*(?:min|mins|minute|minutes)\b/);
       if (m) return Math.max(5, Math.min(120, +m[1]));
       if (/\bhalf (?:an )?hour\b/.test(x)) return 30;
@@ -463,6 +484,12 @@
         if (STOP[r.toLowerCase()]) return;
         if (new RegExp('\\b' + r.toLowerCase().replace(/[^a-z0-9 ]/g, '.?') + '\\b').test(t))
           req.asked.push(r);
+      });
+      (req.firstLaps || []).forEach(function (fl) {
+        var c = ' ' + fl.clause + ' ';
+        fl.runs = req.asked.filter(function (r) {
+          return new RegExp('\\b' + r.toLowerCase().replace(/[^a-z0-9 ]/g, '.?') + '\\b').test(c);
+        });
       });
       if (req.order) Object.keys(req.order).forEach(function (k) {
         var o = req.order[k], c = ' ' + o.clause + ' ';

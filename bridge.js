@@ -1155,7 +1155,7 @@
              groomedRuns: (TRAILS && !TRAILS.stale && TRAILS.groomed) ? TRAILS.groomed.slice() : [],
              groomFocus: parsed.groomFocus || null,
              repeatCap: parsed.variety ? 1 : parsed.groomFocus === 'varied' ? 2 : undefined,
-             order: parsed.order || null, lapLifts: parsed.lapLifts || [], lapAllDay: !!parsed.lapAllDay, groomOrder: parsed.groomOrder || null, variety: !!parsed.variety};
+             order: parsed.order || null, lapLifts: parsed.lapLifts || [], firstLaps: parsed.firstLaps || [], lapAllDay: !!parsed.lapAllDay, groomOrder: parsed.groomOrder || null, variety: !!parsed.variety};
       if (!ISEDIT && !PENDING) { DAYID = String(Date.now()); learnFrom(text); }
       LEARNNOTE = applyLearned(req, text);
       // What is actually turning on the hill, if the feed answered in time.

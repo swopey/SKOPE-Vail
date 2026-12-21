@@ -1663,6 +1663,12 @@
   }
 
   function build(req) {
+    /* a run named only for a first lap is not a favourite for the whole day */
+    if ((req.firstLaps || []).length && (req.favRuns || []).length && !req.__flfav) {
+      var flr = {}; req.firstLaps.forEach(function (fl) { (fl.runs || []).forEach(function (r) { flr[r] = 1; }); });
+      var rf = {}; for (var kf in req) rf[kf] = req[kf];
+      rf.favRuns = req.favRuns.filter(function (r) { return !flr[r]; }); rf.__flfav = true; req = rf;
+    }
     /* VARIETY: every line once, as far as the day allows */
     if (req.variety && !req.repeatCap) { var rv = {}; for (var kv in req) rv[kv] = req[kv]; rv.repeatCap = 1; req = rv; }
     var OR = req.order || {};
@@ -1673,10 +1679,44 @@
                    (OR.am && (OR.am.runs || []).length && OR.am.runFirst) ? OR.am.runs.slice(0, 1) : null;
     if (openRuns && !req.__opened) {
       var fp = buildFirst(req, openRuns);
-      if (fp) return req.__opened ? fp : breakStreaks(fp, req);
+      if (fp) return req.__opened ? fp : capRepeats(setFirstLaps(breakStreaks(fp, req), req), req);
     }
     var bp = capRepeats(build0(req), req);
-    return req.__opened ? bp : breakStreaks(bp, req);
+    return req.__opened ? bp : capRepeats(setFirstLaps(breakStreaks(bp, req), req), req);
+  }
+  /* "MY FIRST LAP ON GAME CREEK IS DEALER'S CHOICE." The first time the day
+     laps that chair, the way down is a line with that run in it; the rest of
+     the day moves by the minute or two it costs. */
+  function setFirstLaps(plan, req) {
+    if (!plan || !plan.rows || !plan.M || !(req.firstLaps || []).length) return plan;
+    var M = plan.M, rows = plan.rows;
+    req.firstLaps.forEach(function (fl) {
+      if (!fl.runs || !fl.runs.length) return;
+      var left = Math.max(1, fl.n || 1);
+      for (var i = 0; i < rows.length && left > 0; i++) {
+        if (rows[i].kind !== 'lift' || rows[i].pid !== fl.pid) continue;
+        var k = i + 1;
+        while (k < rows.length && rows[k].kind !== 'ski' && rows[k].kind !== 'lift') k++;
+        if (k >= rows.length || rows[k].kind !== 'ski') continue;
+        var nx = null;
+        for (var j = k + 1; j < rows.length; j++) { if (rows[j].kind === 'lunch') break; if (rows[j].kind === 'lift') { nx = rows[j]; break; } }
+        if (!nx) continue;
+        if (fl.runs.every(function (r) { return rows[k].runs.indexOf(r) >= 0; })) { left--; continue; }
+        var top = M.topOf(fl.pid), bot = M.boardOf[nx.pid];
+        var Ls = (M.lapLines(top, bot, 30) || []).filter(function (L) { return fl.runs.every(function (r) { return L.runs.indexOf(r) >= 0; }); });
+        if (!Ls.length) continue;
+        var old = M.lapLines(top, bot, 30).filter(function (L) { return L.runs.join('>') === rows[k].runs.join('>'); })[0];
+        var d = Math.round(old ? Ls[0].minutes - old.minutes : 0);
+        rows[k] = {kind: 'ski', runs: Ls[0].runs.slice(), at: rows[k].at};
+        if (d) {
+          for (var q = k + 1; q < rows.length; q++) if (typeof rows[q].at === 'number') rows[q].at += d;
+          plan.finish += d;
+          if (plan.lunchAt != null && plan.lunchAt > rows[k].at) plan.lunchAt += d;
+        }
+        left--;
+      }
+    });
+    return plan;
   }
   /* NO MORE THAN THREE IN A ROW ON ONE CHAIR. His call (2026-12-20): six
      straight Northwoods laps "feels very repetitive, it should still sprinkle
