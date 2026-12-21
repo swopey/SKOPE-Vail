@@ -155,14 +155,20 @@
        then whatever after" are ORDERS, not the whole day. A place or run
        named next to first thing / morning / afternoon decides when it is
        skied, and the rest of the day stays open. */
+    /* in the order he SAID them: "Northwoods and Game Creek" is Northwoods
+       first, then Game Creek */
     function areasIn(s) {
+      var hits = [];
+      function at(re, list) { var m = re.exec(s); if (m) hits.push({i: m.index, a: list}); }
+      at(/\bfront side\b|\bfrontside\b/, FRONT);
+      at(/\bback bowls?\b|\bsun up\b|\bsun down\b|\bchina\b|\btea ?cup\b|\bmongolia\b|\bsiberia\b/, BACK);
+      at(/\bblue sky\b/, BLUE_SKY);
+      at(/\bgame creek\b/, ['Game Creek Bowl']);
+      at(/\bnortheast\b|\bnorthwoods\b|\bhighline\b|\bsourdough\b/, ['Northeast Bowl']);
+      hits.sort(function (x, y) { return x.i - y.i; });
       var a = [];
-      if (/\bfront side\b|\bfrontside\b/.test(s)) a = a.concat(FRONT);
-      if (/\bback bowls?\b|\bsun up\b|\bsun down\b|\bchina\b|\btea ?cup\b|\bmongolia\b|\bsiberia\b/.test(s)) a = a.concat(BACK);
-      if (/\bblue sky\b/.test(s)) a = a.concat(BLUE_SKY);
-      if (/\bgame creek\b/.test(s)) a.push('Game Creek Bowl');
-      if (/\bnortheast\b|\bnorthwoods\b|\bhighline\b|\bsourdough\b/.test(s)) a.push('Northeast Bowl');
-      return a.filter(function (x, i) { return a.indexOf(x) === i; });
+      hits.forEach(function (h) { h.a.forEach(function (x) { if (a.indexOf(x) < 0) a.push(x); }); });
+      return a;
     }
     var FIRSTW = /\bfirst thing\b|\bfirst (?:run|lap|up|off)\b|\bto start(?: (?:with|off|the day))?\b|\bstart(?:ing)? (?:with|off|the day)\b|\bright away\b|\bfirst chair\b|\bopen (?:with|the day)\b/;
     var AMW = /\bmorning\b|\bbefore lunch\b|\bin the am\b/;

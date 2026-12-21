@@ -130,7 +130,9 @@
     (opt.lapLifts || []).forEach(function (p) { this.lapLifts[p] = 1; }, this);
     this.hasLapLifts = (opt.lapLifts || []).length > 0;
     this.liveGroomed = {};
-    (opt.groomedRuns || []).forEach(function (r) { this.liveGroomed[r] = 1; }, this);
+    /* a catwalk on the groom list is not a groomer to ski: his roads are
+       labelled, and the groom report never pulls the day onto one */
+    (opt.groomedRuns || []).forEach(function (r) { if (String(D.runs[r] || '').indexOf('road') !== 0) this.liveGroomed[r] = 1; }, this);
 
     /* A STYLE IS A DESCRIPTION OF A DAY, NOT AN ITEM ON A MENU.
        The seven named ones in the data are shortcuts, not the mechanism. A

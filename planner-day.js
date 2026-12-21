@@ -410,7 +410,7 @@
     Object.keys(lr).forEach(function (r) { if ((W[r] || 0) < lr[r]) { W[r] = lr[r]; any = true; } });
     M._wt = W;
     M._groomed = {};
-    (req.groomedRuns || []).forEach(function (r) { M._groomed[r] = 1; });
+    (req.groomedRuns || []).forEach(function (r) { if (String((D().runs || {})[r] || '').indexOf('road') !== 0) M._groomed[r] = 1; });
     M._groomFocus = req.groomFocus || null;
     /* a grooming report he tied to the morning (or first thing, or the
        afternoon) only pulls on the chairs of the areas he named with it */
@@ -1032,7 +1032,10 @@
     var SKIPAREA = '__skip__';
     /* (turned off: with nothing rewarding the skiing itself, leaving areas
        out always looked cheaper, and a whole day collapsed onto two chairs) */
-    if (req.allowSkip !== false && (M.wantDiff || M.noRoads)) names.forEach(function (a) { perms[a] = perms[a].concat([SKIPAREA]); });
+    /* a day he gave an order to ("the morning in Game Creek, then whatever")
+       does not owe every other area a visit: the time he gave the morning
+       areas comes out of the rest */
+    if (req.allowSkip !== false && (M.wantDiff || M.noRoads || req.forceSkip || (req.order && Object.keys(req.order).length))) names.forEach(function (a) { perms[a] = perms[a].concat([SKIPAREA]); });
     if (!names.length) return null;
     // A SKI-TO LUNCH IS A STEP THE SWEEP ORDERS, not a coincidence. Two Elk
     // hangs off a lift, so pinning it pins #14. A village base hangs off
@@ -1057,6 +1060,7 @@
       var lw0 = pins.stops.length ? pins.stops[0].want : null;
       AMUNTIL = (lw0 && lw0 < 14 * 60) ? lw0 - 15 : 12 * 60;
     }
+    function rankIn(n, L) { for (var q = 0; q < L.length; q++) if (n === L[q] || n.indexOf(L[q]) >= 0) return q; return 99; }
     function inList(n, L) { return L.some(function (x) { return n === x || n.indexOf(x) >= 0; }); }
     var beamWidth = req.beam || 24, full = (1 << names.length) - 1;
     var layer = {};
@@ -1077,6 +1081,15 @@
             if (!(a in stopName)) {
               var isF = inList(a, FIRSTA), isL = inList(a, LASTA);
               if (!isF && FIRSTA.length && names.some(function (n2, j) { return !(+mask & (1 << j)) && inList(n2, FIRSTA); })) return;
+              /* and among them, in the order he said them */
+              if (isF) {
+                var myK = rankIn(a, FIRSTA);
+                if (names.some(function (n2, j) { return !(+mask & (1 << j)) && j !== i && inList(n2, FIRSTA) && rankIn(n2, FIRSTA) < myK; })) return;
+              }
+              if (isL) {
+                var myL = rankIn(a, LASTA);
+                if (names.some(function (n2, j) { return !(+mask & (1 << j)) && j !== i && inList(n2, LASTA) && rankIn(n2, LASTA) < myL; })) return;
+              }
               if (isL && names.some(function (n2, j) { return !(+mask & (1 << j)) && !(n2 in stopName) && !inList(n2, LASTA) && !inList(n2, FIRSTA); })) return;
             }
             perms[a].forEach(function (seq) {
@@ -1283,6 +1296,7 @@
           }
         }
       }
+      var pre = {rws: rws.slice(), c: c, rise: rise, node: node};
       // USE THE WHOLE DAY. He skis first chair to last chair (USER-07), so a
       // sweep that runs out of lifts at half twelve is not the day he asked for.
       if (req.finishBy) {
@@ -1325,6 +1339,29 @@
         }
       }
       var home = homeTrip(node, c);
+      /* THE FILL MUST NOT STRAND HIM. The extra laps can end somewhere the
+         way home is longer than the one measured (Lionshead, when the day
+         ends at Golden Peak), or behind a chair that has stopped. Then the
+         day goes back to how it stood before the fill, rather than being
+         thrown away. */
+      if (!home || (req.finishBy && c + home.minutes > mins(req.finishBy))) {
+        rws = pre.rws; c = pre.c; rise = pre.rise; node = pre.node;
+        home = homeTrip(node, c);
+        /* fill again, a little shorter each time, until it gets him home */
+        var h0 = home, fbm = req.finishBy ? mins(req.finishBy) : null;
+        if (h0 && fbm !== null) {
+          for (var cutF = 15; cutF <= 150; cutF += 15) {
+            var trialF = pre.rws.slice();
+            var stF = stretch(M, pre.node, pre.c, fbm - h0.minutes - cutF, seenPaths(trialF), trialF, 0);
+            if (!stF || stF.clock <= pre.c + 1) break;
+            var hF = homeTrip(stF.node, stF.clock);
+            if (hF && stF.clock + hF.minutes <= fbm) {
+              rws = trialF; c = stF.clock; rise = pre.rise + stF.rise; node = stF.node; home = hF;
+              break;
+            }
+          }
+        }
+      }
       if (!home) return;
       home.moves.forEach(function (mv) {
         if (mv.kind === 'lift') { rws.push({kind: 'lift', pid: mv.pid, at: c, rise: mv.rise, access: true}); rise += mv.rise; }
@@ -1594,6 +1631,13 @@
       var wide = {}; for (var kw in req) wide[kw] = req[kw];
       wide.globalBeam = 1e9;
       first = buildOnce(wide);
+    }
+    /* STILL NOTHING: the day could not fit every area and still get home in
+       time. Let it leave an area out rather than come back empty. */
+    if (!first && req.allowSkip !== false) {
+      var sk = {}; for (var ks in req) sk[ks] = req[ks];
+      sk.forceSkip = true;
+      first = buildOnce(sk);
     }
     if (first || !req.lunch || !req.lunch.length) return first;
     var venue = D().ops.venues[req.lunch[0]];
