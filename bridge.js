@@ -621,7 +621,7 @@
      something out, and the rest. A run or chair named after "no", "skip",
      "get rid of", "less", "without", "avoid" or "don't" is taken out of the
      day; everything else named is wanted. */
-  var DROPRE = /\b(?:instead of|rather than|no more|no|not|skip|get rid of|remove|drop|less|fewer|without|avoid|don'?t (?:do|want|ski|ride)|cut|lose|take out)\b([^,.;!?]*)/gi;
+  var DROPRE = /\b(?:instead of|rather than|no more|no|not|skip|get rid of|remove|drop|less|fewer|without|avoid|don'?t (?:do|want|ski|ride)|cut|lose|take out)\b((?:\b[a-z]\.|[^,.;!?])*)/gi;
   function dropPart(text) {
     var out = [], m;
     DROPRE.lastIndex = 0;
