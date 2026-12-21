@@ -192,6 +192,42 @@
       o.clause = (o.clause || '') + c;
       rest = rest.replace(c, ' ');
     });
+    /* "LAP NORTHWOODS". His call (2026-12-20): asking to lap a chair, a
+       pod or a bowl means laps there, as many as the time allows, and the
+       three-in-a-row rule steps aside for it. "All day" keeps the whole day
+       there; a morning or afternoon word keeps it to that part; on its own
+       it takes the morning, then the day opens up. */
+    var LIFTW = [[/\bnorthwoods\b/, 'p11'], [/\bsourdough\b/, 'p14'], [/\bhighline\b/, 'p10'], [/\bgame creek\b/, 'p7'],
+                 [/\bwildwood\b/, 'p3'], [/\bmountain ?top\b/, 'p4'], [/\bavanti\b/, 'p2'], [/\bborn free\b/, 'p8'],
+                 [/\bsun ?up\b/, 'p9'], [/\bsun ?down\b/, 'p17'], [/\bhigh ?noon\b/, 'p5'], [/\borient\b/, 'p21'],
+                 [/\btea ?cup\b/, 'p36'], [/\bskyline\b/, 'p37'], [/\bearl'?s\b/, 'p38'], [/\bpete'?s\b/, 'p39'],
+                 [/\bpride\b/, 'p26'], [/\briva bahn\b/, 'p6'], [/\bmongolia\b/, 'p22'], [/\bwapiti\b/, 'p24'], [/\bcascade\b/, 'p20']];
+    var lapClause = t.split(/[,.;!?]|\band then\b|\bthen\b/).filter(function (c) { return /\blap(?:s|ping)?\b/.test(c); })[0];
+    if (lapClause) {
+      var lapL = [];
+      LIFTW.map(function (lw) { var m = lw[0].exec(lapClause); return m ? {i: m.index, p: lw[1]} : null; })
+           .filter(Boolean).sort(function (x, y) { return x.i - y.i; })
+           .forEach(function (h) { if (lapL.indexOf(h.p) < 0) lapL.push(h.p); });
+      var cn = /\b(?:chair|lift)\s*#?\s*(\d{1,2})\b|#(\d{1,2})\b/g, mm;
+      while ((mm = cn.exec(lapClause))) { var pc = 'p' + (mm[1] || mm[2]); if (lapL.indexOf(pc) < 0) lapL.push(pc); }
+      if (lapL.length) {
+        req.lapLifts = lapL;
+        var lapAreas = [];
+        var dL = root.SKOPE_PLANNER_CORE && root.SKOPE_PLANNER_CORE.data();
+        var AR = (dL && dL.ops && dL.ops.areas) ? dL.ops.areas : null;
+        if (AR) lapL.forEach(function (p) { Object.keys(AR).forEach(function (a) { if (AR[a].indexOf(p) >= 0 && lapAreas.indexOf(a) < 0) lapAreas.push(a); }); });
+        if (/\ball day\b|\bthe whole day\b|\ball the time\b|\bonly\b|\bnothing else\b/.test(lapClause)) {
+          if (lapAreas.length) areas = areas.concat(lapAreas);
+          req.lapAllDay = true;
+        } else {
+          var kL = PMW.test(lapClause) && !AMW.test(lapClause) ? 'pm' : 'am';
+          var oL = order[kL] = order[kL] || {areas: [], runs: [], groom: false, lifts: [], clause: ''};
+          oL.lifts = oL.lifts || [];
+          lapAreas.forEach(function (a) { if (oL.areas.indexOf(a) < 0) oL.areas.push(a); });
+          lapL.forEach(function (p) { if (oL.lifts.indexOf(p) < 0) oL.lifts.push(p); });
+        }
+      }
+    }
     if (Object.keys(order).length) {
       req.order = order;
       /* areas named only in an ordered clause do not shrink the day */

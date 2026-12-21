@@ -412,6 +412,7 @@
     M._groomed = {};
     (req.groomedRuns || []).forEach(function (r) { if (String((D().runs || {})[r] || '').indexOf('road') !== 0) M._groomed[r] = 1; });
     M._groomFocus = req.groomFocus || null;
+    M._lapAllDay = !!req.lapAllDay;
     /* a grooming report he tied to the morning (or first thing, or the
        afternoon) only pulls on the chairs of the areas he named with it */
     M._groomLifts = null;
@@ -486,7 +487,8 @@
       var top = M.topOf(pid);
       M.lapLines(top, node).forEach(function (back) {
         if (M._avoid && back.runs.some(function (x) { return M._avoid[x]; })) return;
-        if (!relax && (used[back.sig] || 0) >= (M._cap || 3)) return;
+        /* a chair he asked to lap repeats its lines as often as the day needs */
+        if (!relax && (used[back.sig] || 0) >= (M.lapLifts && M.lapLifts[pid] ? 99 : (M._cap || 3))) return;
         /* lift lines: two a day at most, see cappedLiftLine */
         if (!relax && cappedLiftLine(back.runs, M)) {
           var lim = M._powder ? 4 : 2, n0 = 0;
@@ -564,7 +566,7 @@
     /* A LIFT HE NAMED IS A LIFT HE WANTS TO LAP. The cap is there to stop a
        day doing ten laps on the t-bar nobody asked for; it should not stop a
        day doing what he did ask for. */
-    if (M.lapLifts && M.lapLifts[pid]) cap = Math.max(cap, 8);
+    if (M.lapLifts && M.lapLifts[pid]) cap = Math.max(cap, M._lapAllDay ? 60 : 12);
     if (M._capOv && M._capOv[pid]) cap = Math.max(cap, M._capOv[pid]);
     return cap;
   }
@@ -590,10 +592,28 @@
 
   /* The lap list, with the variety rules let go one tier at a time rather
      than leaving a skier standing at the bottom of the only open chair. */
-  function pickable(M, here, clock, used, runsOf, liftCap, btb) {
+  /* HOW MANY RIDES IN A ROW ON THE SAME CHAIR the day ends with */
+  function chairStreak(rows) {
+    var pid = null, n = 0;
+    for (var i = rows.length - 1; i >= 0; i--) {
+      var r = rows[i];
+      if (r.kind === 'lunch') break;
+      if (r.kind !== 'lift') continue;
+      if (pid === null) { pid = r.pid; n = 1; } else if (r.pid === pid) n++; else break;
+    }
+    return {pid: pid, n: n};
+  }
+  /* SPRINKLE SOMETHING ELSE IN. His call (2026-12-20): six straight laps on
+     one chair "feels very repetitive", so after three rides in a row on one
+     chair the next lap is on a different one nearby (a Wildwood or a
+     Mountain Top lap) before coming back. Only on a mountain with more than
+     a handful of chairs open. */
+  var STREAK_MAX = 3, STREAK_LIM = STREAK_MAX;
+  function pickable(M, here, clock, used, runsOf, liftCap, btb, streak) {
     return lapOptions(M, here, clock, used).filter(function (L) {
-      return !(btb.n >= 2 && L.runs.join('>') === btb.sig) &&
-             (runsOf[L.pid] || 0) < liftCap &&
+      return !(streak && streak.n >= STREAK_LIM && L.pid === streak.pid && !thinMountain(M) && !(M.lapLifts && M.lapLifts[L.pid]) && !(M._capOv && M._capOv[L.pid] >= 12)) &&
+             !(btb.n >= 2 && L.runs.join('>') === btb.sig && !(M._lapAllDay && M.lapLifts && M.lapLifts[L.pid])) &&
+             ((runsOf[L.pid] || 0) < liftCap || (M._lapAllDay && M.lapLifts && M.lapLifts[L.pid])) &&
              lapsSoFar(used, L.pid) < liftDayCap(M, L.pid);
     });
   }
@@ -656,7 +676,8 @@
          mountain's worth of terrain open, nothing past the first tier is ever
          reached and the day looks exactly as it did. */
       var btb = tailRepeat(rows);
-      var avail = pickable(M, here, clock, used, runsOf, liftCap, btb);
+      var stk = chairStreak(rows);
+      var avail = pickable(M, here, clock, used, runsOf, liftCap, btb, stk);
       if (!avail.length) {
         // IF THERE IS NOTHING TO LAP WHERE YOU STAND, GO WHERE THERE IS. Two
         // Elk sits on top of Sourdough and no lift boards there, so a fill that
@@ -666,10 +687,12 @@
           if (nd === here) continue;
           var tr = travel(M, here, nd, clock);
           if (!tr || !tr.moves.length) continue;
-          if (!pickable(M, nd, clock + tr.minutes, used, runsOf, liftCap, btb).length) continue;
+          if (!pickable(M, nd, clock + tr.minutes, used, runsOf, liftCap, btb, stk).length) continue;
           var back = 0;
           if (returnTo) {
-            var rb = M.hop(nd, returnTo);
+            /* back by skiing if it can, otherwise with a ride (a Mountain
+               Top lap that ends back at Northwoods is still a way back) */
+            var rb = M.hop(nd, returnTo) || travel(M, nd, returnTo, clock + tr.minutes);
             if (!rb) continue;
             back = rb.minutes;
           }
@@ -732,6 +755,16 @@
         if (b.runs.length) rows.push({kind: 'ski', runs: b.runs, at: clock});
         clock += b.minutes;
         here = returnTo;
+      } else {
+        var bt = travel(M, here, returnTo, clock);
+        if (bt) {
+          bt.moves.forEach(function (mv) {
+            if (mv.kind === 'lift') { rows.push({kind: 'lift', pid: mv.pid, at: clock, rise: mv.rise, access: true}); rise += mv.rise; }
+            else rows.push({kind: 'ski', runs: mv.runs, at: clock});
+            clock += mv.minutes;
+          });
+          here = returnTo;
+        }
       }
     }
     return {clock: clock, rise: rise, node: here};
@@ -743,6 +776,8 @@
     for (var i = 0; i < seq.length; i++) {
       var pid = seq[i], bn = M.boardOf[pid];
       if (!bn) return null;
+      /* the time he gave this area is used up: the rest of its chairs wait */
+      if (state.am && state.am.left <= 0 && clock >= state.am.until - 5 && i > 0) continue;
       if (node !== bn) {
         var cnt = seenPlus(state.allRows || [], rows), spent = {};
         for (var k in cnt) if (cnt[k] >= 3) spent[k] = 1;
@@ -784,12 +819,15 @@
           var cnt2 = seenPlus(state.allRows || [], rows);
           // A PIN OUTRANKS LAP VARIETY (ORDER-06). The three-per-PATH cap still
           // holds, so six laps means six different lines.
-          var st = stretch(M, bn, clock, want, cnt2, rows, 0, bn, 6, true);
+          STREAK_LIM = STREAK_MAX - 1;
+          var st;
+          try { st = stretch(M, bn, clock, want, cnt2, rows, 0, bn, 6, true); }
+          finally { STREAK_LIM = STREAK_MAX; }
           clock = st.clock;
           state.riseExtra = (state.riseExtra || 0) + st.rise;
         }
       }
-      if (state.am && state.am.left > 0 && !(state.lunchDone && (pins.stops || []).length) && clock < state.am.until - 12) {
+      if (state.am && state.am.left > 0 && (state.am.pm || !(state.lunchDone && (pins.stops || []).length)) && clock < state.am.until - 12) {
         var wA = state.am.w ? state.am.w(pid) : 1;
         var shareA = (state.am.until - clock) * wA / state.am.left;
         /* a pod he named takes the time, the others in its area only bleed
@@ -801,13 +839,18 @@
         }
         if (shareA > 12) {
           var cntA = seenPlus(state.allRows || [], rows);
-          var stA = stretch(M, bn, clock, clock + shareA - 8, cntA, rows, 0, bn, wA > 1 ? 40 : 6, true);
+          /* the walk rides this chair once more right after, so the laps
+             here stop one short of three in a row */
+          STREAK_LIM = STREAK_MAX - 1;
+          var stA;
+          try { stA = stretch(M, bn, clock, clock + shareA - 8, cntA, rows, 0, bn, (wA > 1 || (M._capOv && M._capOv[pid] >= 12)) ? 40 : 6, true); }
+          finally { STREAK_LIM = STREAK_MAX; }
           clock = stA.clock;
           state.riseExtra = (state.riseExtra || 0) + stA.rise;
         }
         state.am.left -= wA;
       }
-      if (clock > M.closes(pid)) return null;
+      if (clock > M.closes(pid)) { if (state.am) continue; return null; }
       var r = M.ride(pid, clock);
       rows.push({kind: 'lift', pid: pid, at: clock, rise: r.rise, queue: r.queue});
       rise += r.rise;
@@ -1043,7 +1086,7 @@
     /* a day he gave an order to ("the morning in Game Creek, then whatever")
        does not owe every other area a visit: the time he gave the morning
        areas comes out of the rest */
-    if (req.allowSkip !== false && (M.wantDiff || M.noRoads || req.forceSkip || (req.order && Object.keys(req.order).length))) names.forEach(function (a) { perms[a] = perms[a].concat([SKIPAREA]); });
+    if (req.allowSkip !== false && (M.wantDiff || M.noRoads || req.forceSkip || req.lapAllDay || (req.order && Object.keys(req.order).length))) names.forEach(function (a) { perms[a] = perms[a].concat([SKIPAREA]); });
     if (!names.length) return null;
     // A SKI-TO LUNCH IS A STEP THE SWEEP ORDERS, not a coincidence. Two Elk
     // hangs off a lift, so pinning it pins #14. A village base hangs off
@@ -1063,16 +1106,35 @@
     var OR = req.order || {};
     var FIRSTA = [].concat(((OR.first && !(OR.first.runs || []).length) ? OR.first.areas : []) || [], (OR.am || {}).areas || []);
     var LASTA = ((OR.pm || {}).areas || []).filter(function (a) { return FIRSTA.indexOf(a) < 0; });
-    var AMUNTIL = null;
-    if (OR.am && (OR.am.areas || []).length) {
-      var lw0 = pins.stops.length ? pins.stops[0].want : null;
+    /* WHO GETS WHICH PART OF THE DAY. Areas named for the morning fill the
+       time to lunch (or noon). Areas named for the afternoon fill the time
+       from then to the end of the day, and when only the afternoon was
+       named, the rest of the mountain gets the morning so the afternoon is
+       left for them. "Lap X all day" gives X the whole day. */
+    var lw0 = pins.stops.length ? pins.stops[0].want : null;
+    var AMUNTIL = null, AMSET = [], PMSET = ((OR.pm || {}).areas || []).slice();
+    var PMUNTIL = mins(req.finishBy || '15:30') - 25;
+    if (req.lapAllDay && (req.areas || []).length) {
+      AMSET = req.areas.slice(); AMUNTIL = (lw0 && lw0 < 14 * 60) ? lw0 - 15 : PMUNTIL;
+      AMSET.forEach(function (a) { if (FIRSTA.indexOf(a) < 0) FIRSTA.push(a); });
+    }
+    else if (OR.am && (OR.am.areas || []).length) { AMSET = OR.am.areas.slice(); AMUNTIL = (lw0 && lw0 < 14 * 60) ? lw0 - 15 : 12 * 60; }
+    else if (PMSET.length) {
       AMUNTIL = (lw0 && lw0 < 14 * 60) ? lw0 - 15 : 12 * 60;
+      AMSET = names.filter(function (n2) { return !(n2 in stopName) && !PMSET.some(function (x) { return n2 === x || n2.indexOf(x) >= 0; }); });
+    }
+    /* an area he named for part of the day can be lapped for that part:
+       its chairs are not held to the usual few rides a day */
+    var namedSets = [].concat((OR.am || {}).areas || [], (OR.pm || {}).areas || []);
+    if (namedSets.length) {
+      M._capOv = M._capOv || {};
+      namedSets.forEach(function (a) { (AREAS()[a] || []).forEach(function (p) { M._capOv[p] = Math.max(M._capOv[p] || 0, 12); }); });
     }
     function rankIn(n, L) { for (var q = 0; q < L.length; q++) if (n === L[q] || n.indexOf(L[q]) >= 0) return q; return 99; }
     function inList(n, L) { return L.some(function (x) { return n === x || n.indexOf(x) >= 0; }); }
     /* HIS POD ORDER inside an area: "Northwoods" is the #11 pod, so in
        Northeast Bowl #11 comes before Sourdough #14 */
-    var podFirst = [].concat((OR.first || {}).lifts || [], (OR.am || {}).lifts || []);
+    var podFirst = [].concat((OR.first || {}).lifts || [], (OR.am || {}).lifts || [], (OR.pm || {}).lifts || [], req.lapLifts || []);
     if (podFirst.length) names.forEach(function (a) {
       if (a in stopName) return;
       var keep = perms[a].filter(function (seq) {
@@ -1099,6 +1161,19 @@
                swept before any other area; areas he wants last (the
                afternoon) after every other one. A lunch stop sits wherever
                its time puts it. */
+            /* THE AFTERNOON IS THEIRS: with a lunch stop, areas he named for
+               the afternoon wait for lunch, and nothing else is started
+               after it */
+            var onlySkip = false;
+            if (PMSET.length && pins.stops.length && !(a in stopName)) {
+              var stopDone = names.some(function (n2, j) { return (n2 in stopName) && (+mask & (1 << j)); });
+              var isPM = inList(a, PMSET);
+              if (isPM && !stopDone) return;
+              if (!isPM && stopDone) { if (!perms[a].some(function (x) { return x === SKIPAREA; })) return; onlySkip = true; }
+            }
+            /* lunch comes after the areas he wanted first, not before them */
+            if ((a in stopName) && (req.lapAllDay || (OR.am && (OR.am.areas || []).length)) &&
+                names.some(function (n2, j) { return !(+mask & (1 << j)) && !(n2 in stopName) && inList(n2, FIRSTA); })) return;
             if (!(a in stopName)) {
               var isF = inList(a, FIRSTA), isL = inList(a, LASTA);
               if (!isF && FIRSTA.length && names.some(function (n2, j) { return !(+mask & (1 << j)) && inList(n2, FIRSTA); })) return;
@@ -1114,6 +1189,7 @@
               if (isL && names.some(function (n2, j) { return !(+mask & (1 << j)) && !(n2 in stopName) && !inList(n2, LASTA) && !inList(n2, FIRSTA); })) return;
             }
             perms[a].forEach(function (seq) {
+              if (onlySkip && seq !== SKIPAREA) return;
               if (seq === SKIPAREA && (inList(a, FIRSTA) || inList(a, LASTA))) return;
               var st = {lunchDone: S.lunchDone, lunchAt: S.lunchAt, si: S.si, stopAt: S.stopAt,
                         used: Object.assign({}, S.used), allRows: S.rows,
@@ -1131,21 +1207,23 @@
                 /* THE MORNING IS THEIRS. Areas he named for the morning get the
                    morning: their chairs share the time until lunch (or noon),
                    lapped, before the day moves on. */
-                if (AMUNTIL && (OR.am.areas || []).some(function (x) { return a === x || a.indexOf(x) >= 0; })) {
+                var inAM = AMUNTIL && inList(a, AMSET), inPM = !inAM && inList(a, PMSET);
+                if (inAM || inPM) {
+                  var SET = inAM ? AMSET : PMSET, UNTIL = inAM ? AMUNTIL : PMUNTIL;
                   /* EACH MORNING AREA GETS ITS SHARE of the time to lunch
                      (or noon). Inside an area, the pod he named takes it and
                      the other chairs there only bleed in: a named chair
                      counts three times */
                   var amLeft = 1;
                   names.forEach(function (n2, j) {
-                    if (j !== i && !(+mask & (1 << j)) && inList(n2, OR.am.areas)) amLeft++;
+                    if (j !== i && !(+mask & (1 << j)) && inList(n2, SET)) amLeft++;
                   });
-                  var untilA = S.clock + Math.max(0, AMUNTIL - S.clock) / amLeft;
+                  var untilA = S.clock + Math.max(0, UNTIL - S.clock) / amLeft;
                   var wOf = function (p) { return podFirst.indexOf(p) >= 0 ? 3 : 1; };
                   var leftN = 0, othN = 0;
                   seq.forEach(function (p) { leftN += wOf(p); if (podFirst.indexOf(p) < 0) othN++; });
                   var hasNamed = seq.some(function (p) { return podFirst.indexOf(p) >= 0; });
-                  st.am = {until: untilA, left: leftN, w: wOf, named: hasNamed ? podFirst : [], othersLeft: othN};
+                  st.am = {until: untilA, left: leftN, w: wOf, named: hasNamed ? podFirst : [], othersLeft: othN, pm: inPM || UNTIL > 13 * 60};
                 }
                 w = walkArea(M, S.node, S.clock, seq, pins, st);
               }
@@ -1554,6 +1632,7 @@
         var prev = rows[i - 1], next = null;
         for (var j = i + 1; j < rows.length; j++) if (rows[j].kind === 'lift') { next = rows[j]; break; }
         if (!prev || prev.kind !== 'lift' || !next) continue;
+        if (M.lapLifts && M.lapLifts[prev.pid]) continue;
         var top = M.topOf(prev.pid), bot = M.boardOf[next.pid];
         if (!top || !bot) continue;
         var lines = M.lapLines(top, bot, 25), old = null, best = null;
@@ -1594,9 +1673,121 @@
                    (OR.am && (OR.am.runs || []).length && OR.am.runFirst) ? OR.am.runs.slice(0, 1) : null;
     if (openRuns && !req.__opened) {
       var fp = buildFirst(req, openRuns);
-      if (fp) return fp;
+      if (fp) return req.__opened ? fp : breakStreaks(fp, req);
     }
-    return capRepeats(build0(req), req);
+    var bp = capRepeats(build0(req), req);
+    return req.__opened ? bp : breakStreaks(bp, req);
+  }
+  /* NO MORE THAN THREE IN A ROW ON ONE CHAIR. His call (2026-12-20): six
+     straight Northwoods laps "feels very repetitive, it should still sprinkle
+     in other stuff, a Wildwood or Mountain Top lap". After the third ride in
+     a row on one chair, the next way down goes to a chair nearby instead,
+     one lap there, and on back to where the day was going. Whatever chair
+     costs the fewest minutes wins; the end of the day gives up a lap if
+     that is what it takes to fit. */
+  /* take out the lap straight after the ride at rows[i]: the next ride, if
+     it is the same chair, and the way down from it, back to the same base */
+  function dropLap(plan, i) {
+    var rows = plan.rows, M = plan.M, j = -1, k = -1;
+    for (var q = i + 1; q < rows.length; q++) { if (rows[q].kind === 'lunch') return null; if (rows[q].kind === 'lift') { j = q; break; } }
+    if (j < 0 || rows[j].pid !== rows[i].pid) return null;
+    for (var q2 = j + 1; q2 < rows.length; q2++) { if (rows[q2].kind === 'lunch') return null; if (rows[q2].kind === 'lift') { k = q2; break; } }
+    if (k < 0) return null;
+    var d = rows[k].at - rows[j].at;
+    var nr = rows.slice(0, j).concat(rows.slice(k)).map(function (x) { var y = {}; for (var kk in x) y[kk] = x[kk]; return y; });
+    shiftFrom(nr, j, -d);
+    var np = {}; for (var kp in plan) np[kp] = plan[kp];
+    np.rows = nr; np.finish = plan.finish - d; np.rise = plan.rise - (rows[j].rise || 0);
+    if (np.lunchAt != null && np.lunchAt > rows[j].at) np.lunchAt -= d;
+    return np;
+  }
+  function breakStreaks(plan, req) {
+    if (!plan || !plan.rows || !plan.M || thinMountain(plan.M)) return plan;
+    var trimsUsed = 0, skipPid = {};
+    for (var pass = 0; pass < 8; pass++) {
+      var rows = plan.rows, at = -1, prev = null, n = 0;
+      for (var k = 0; k < rows.length; k++) {
+        var r = rows[k];
+        if (r.kind === 'lunch') { prev = null; n = 0; continue; }
+        if (r.kind !== 'lift') continue;
+        if (r.pid === prev) n++; else { prev = r.pid; n = 1; }
+        if (n === 3 && !skipPid[r.pid]) {
+          /* only if the next ride is that chair again */
+          for (var q = k + 1; q < rows.length; q++) {
+            if (rows[q].kind === 'lunch') break;
+            if (rows[q].kind === 'lift') { if (rows[q].pid === r.pid) at = k; break; }
+          }
+          if (at >= 0) break;
+        }
+      }
+      if (at < 0) return plan;
+      var pid = rows[at].pid, best = null, M = plan.M;
+      /* a chair he asked to lap is his to lap */
+      if ((req.lapLifts || []).indexOf(pid) >= 0) { skipPid[pid] = 1; continue; }
+      /* lunch may slip up to ten minutes from where it already is for it */
+      var reqS = req;
+      var oldLunch = rows.filter(function (x) { return x.kind === 'lunch' && x.stop !== 'break'; })[0];
+      if (req.lunch && oldLunch) {
+        reqS = {}; for (var kq in req) reqS[kq] = req[kq];
+        var lt = Math.round(Math.min(Math.max(oldLunch.at, mins(req.lunch[1])) + 3, mins(req.lunch[1]) + 4));
+        reqS.lunch = [req.lunch[0], ('0' + Math.floor(lt / 60)).slice(-2) + ':' + ('0' + (lt % 60)).slice(-2)];
+      }
+      /* the sprinkle takes the place of the fourth lap on that chair, so
+         lunch and the rest of the day stay where they were */
+      var base0 = dropLap(plan, at);
+      Object.keys(M.boardOf || {}).forEach(function (p) {
+        if (p === pid || (D().pods[p] || {}).down || D().ops.beginner_only_lifts.indexOf(p) >= 0) return;
+        if ((req.closedLifts || []).indexOf(p) >= 0) return;
+        /* a real lap chair (a Wildwood, a Mountain Top), never a gondola or
+           the base lift out of Golden Peak */
+        var LT = D().ops.lap_tier || {};
+        if ((LT['1'] || []).indexOf(p) < 0 && (LT['2'] || []).indexOf(p) < 0) return;
+        [base0, plan].forEach(function (from) {
+          if (!from) return;
+                    var np = insertAfter(from, reqS, at, p);
+          /* once a day, the last lap of the day can make way for it */
+          if (!np && !trimsUsed) { var pf = trimLaps(from, 1); if (pf) { np = insertAfter(pf, reqS, at, p); if (np) np.__trim = 1; } }
+          if (!np) return;
+          /* never past the three-times rule, and never a ride down mid-day */
+          var capN = Math.max(3, req.repeatCap || 3), cntN = {}, cntO = {}, over = false;
+          from.rows.forEach(function (x) { if (x.kind === 'ski' && x.runs) { var kx = x.runs.join('>'); cntO[kx] = (cntO[kx] || 0) + 1; } });
+          np.rows.forEach(function (x) { if (x.kind === 'ski' && x.runs) { var kx = x.runs.join('>'); cntN[kx] = (cntN[kx] || 0) + 1; } });
+          Object.keys(cntN).forEach(function (kx) { if (cntN[kx] > Math.max(capN, cntO[kx] || 0)) over = true; });
+          if (over) return;
+          var downs = function (pl) { return pl.rows.filter(function (x) { return x.kind === 'lift' && (D().pods[x.pid] || {}).down; }).length; };
+          if (downs(np) > downs(from)) return;
+          var midDowns = function (pl) { var n = 0, rs = pl.rows; rs.forEach(function (x, ix) { if (x.kind === 'lift' && (D().pods[x.pid] || {}).down && x.pid !== 'p6dm' && rs.slice(ix + 1).some(function (y) { return y.kind === 'lift'; })) n++; }); return n; };
+          if (midDowns(np) > midDowns(from)) return;
+          /* and no sprinkle whose way back is mostly catwalk */
+          var roady = function (pl) { return pl.rows.filter(function (x) { if (x.kind !== 'ski' || !x.runs || x.runs.length < 2) return false; var nr = x.runs.filter(function (r) { return String((D().runs || {})[r] || '').indexOf('road') === 0; }).length; return nr * 2 >= x.runs.length; }).length; };
+          if (roady(np) > Math.min(roady(from), roady(plan))) return;
+          /* and no new lift lines: his rule keeps them out of the way across */
+          var lls = function (pl) { return pl.rows.filter(function (x) { return x.kind === 'ski' && x.runs && cappedLiftLine(x.runs, pl.M); }).length; };
+          if (lls(np) > Math.max(lls(from), lls(plan)) || lls(capRepeats(np, req)) > Math.max(2, lls(plan))) return;
+          /* one other chair, not a tour: the inserted stretch rides at most two */
+          var extra = np.rows.filter(function (x) { return x.kind === 'lift'; }).length - from.rows.filter(function (x) { return x.kind === 'lift'; }).length;
+          if (extra > 2) return;
+          /* a chair from somewhere else on the mountain first (a Wildwood,
+             a Mountain Top), then the quickest */
+          np.__away = areaOf(p) !== areaOf(pid) ? 0 : 1;
+          /* and a sprinkle that is real skiing at his level, not a long flat
+             way back: every mile below his colours costs fifteen minutes */
+          var um = 0;
+          if (M.unwantedMi) np.rows.forEach(function (x) { if (x.kind === 'ski' && x.runs) um += M.unwantedMi(x.runs) || 0; });
+          np.__cost = np.finish + 15 * um;
+          if (!best || np.__away < best.__away || (np.__away === best.__away &&
+              (np.__cost < best.__cost - 0.5 || (Math.abs(np.__cost - best.__cost) <= 0.5 && np.rise > best.rise)))) best = np;
+        });
+      });
+      if (!best) return plan;
+      if (best.__trim) trimsUsed++;
+      var cr = capRepeats(best, req);
+      var llsP = function (pl) { return pl.rows.filter(function (x) { return x.kind === 'ski' && x.runs && cappedLiftLine(x.runs, pl.M); }).length; };
+      if (llsP(cr) > Math.max(2, llsP(plan))) cr = best;
+      if (llsP(cr) > Math.max(2, llsP(plan))) return plan;
+      plan = cr;
+    }
+    return plan;
   }
   /* FIRST THING MEANS FIRST. "I want to ski Northwoods first thing": the
      quickest way from the start to a chair that has that run as a way down,
